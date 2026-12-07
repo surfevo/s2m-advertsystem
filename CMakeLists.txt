@@ -35,7 +35,9 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
         src/core/text_formatter.cpp
         src/core/rule_engine.cpp
         src/core/interactive_engine.cpp
+        src/core/slot_arbitrator.cpp
         src/storage/persistent_store.cpp
+        src/ui/hud_bridge.cpp
     )
 
     target_include_directories(s2m-advertsystem PRIVATE
@@ -67,6 +69,7 @@ add_executable(s2m-advertsystem_tests
     src/core/text_formatter.cpp
     src/core/rule_engine.cpp
     src/core/interactive_engine.cpp
+    src/core/slot_arbitrator.cpp
     src/storage/persistent_store.cpp
 )
 

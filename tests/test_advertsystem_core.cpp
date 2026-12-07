@@ -5,6 +5,7 @@
 #include "core/mini_json.h"
 #include "core/player_state.h"
 #include "core/rule_engine.h"
+#include "core/slot_arbitrator.h"
 #include "core/text_formatter.h"
 #include "storage/persistent_store.h"
 
@@ -16,7 +17,9 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace s2m_advertsystem;
@@ -1123,6 +1126,153 @@ void TestPersistentStoreAtomicRoundTrip()
     CHECK(!corrupted.LastError().empty());
 }
 
+void TestSlotArbitratorPreemptionAndOptOut()
+{
+    SlotArbitrator arb;
+
+    // Bounds safety
+    SlotHudPayload brand;
+    brand.kind = HudSlotKind::Card;
+    brand.tag = "SERVER";
+    brand.title = "Turkiye Arena";
+    brand.subtitle = "de_mirage | 14/24";
+    brand.tone = Tone::Accent;
+    CHECK(!arb.SetPersistent(-1, HudSlotKind::Card, brand));
+    CHECK(!arb.SetPersistent(64, HudSlotKind::Card, brand));
+    CHECK(!arb.ClearPersistent(-1, HudSlotKind::Card));
+
+    // [RF-3] Persistent BrandCorner on HudSlotKind::Card renders immediately when unblocked
+    CHECK(arb.SetPersistent(3, HudSlotKind::Card, brand));
+    CHECK(arb.HasPersistent(3, HudSlotKind::Card));
+    CHECK(!arb.HasActiveTransient(3, HudSlotKind::Card));
+    CHECK(arb.ActivePayload(3, HudSlotKind::Card)->title == "Turkiye Arena");
+
+    // Overlapping transient Pills "p1" (1000ms) and "p2" (2000ms)
+    SlotHudPayload pill1;
+    pill1.kind = HudSlotKind::Card;
+    pill1.tag = "PILL";
+    pill1.title = "Pill 1";
+    pill1.subtitle = "First transient";
+    pill1.tone = Tone::Info;
+    arb.PushTransient(3, HudSlotKind::Card, "p1", pill1, 1000);
+    CHECK(arb.HasActiveTransient(3, HudSlotKind::Card));
+    CHECK(arb.ActivePayload(3, HudSlotKind::Card)->title == "Pill 1");
+
+    SlotHudPayload pill2;
+    pill2.kind = HudSlotKind::Card;
+    pill2.tag = "PILL";
+    pill2.title = "Pill 2";
+    pill2.subtitle = "Second transient";
+    pill2.tone = Tone::Gold;
+    arb.PushTransient(3, HudSlotKind::Card, "p2", pill2, 2000);
+    CHECK(arb.ActivePayload(3, HudSlotKind::Card)->title == "Pill 2");
+
+    // Updating persistent BrandCorner while "p2" holds the slot must NOT preempt "p2"
+    SlotHudPayload updatedBrand = brand;
+    updatedBrand.subtitle = "de_mirage | 16/24";
+    CHECK(!arb.SetPersistent(3, HudSlotKind::Card, updatedBrand));
+    CHECK(arb.ActivePayload(3, HudSlotKind::Card)->title == "Pill 2");
+
+    // At 1100ms, "p1" expired underneath, but "p2" still holds the slot -> no restore yet
+    std::vector<std::pair<int, SlotHudPayload>> restores;
+    std::vector<std::pair<int, HudSlotKind>> clears;
+    arb.TickExpirations(1100, restores, clears);
+    CHECK(restores.empty());
+    CHECK(clears.empty());
+    CHECK(arb.HasActiveTransient(3, HudSlotKind::Card));
+    CHECK(arb.ActivePayload(3, HudSlotKind::Card)->title == "Pill 2");
+
+    // At 2100ms, "p2" expires -> outRestores emits updated BrandCorner
+    arb.TickExpirations(2100, restores, clears);
+    CHECK(clears.empty());
+    CHECK(restores.size() == 1);
+    CHECK(restores[0].first == 3);
+    CHECK(restores[0].second.kind == HudSlotKind::Card);
+    CHECK(restores[0].second.title == "Turkiye Arena");
+    CHECK(restores[0].second.subtitle == "de_mirage | 16/24");
+    CHECK(!arb.HasActiveTransient(3, HudSlotKind::Card));
+
+    // Uncovering an earlier longer-lived transient before falling back to persistent
+    SlotHudPayload earlyLong = pill1;
+    earlyLong.title = "Longer Pill";
+    arb.PushTransient(3, HudSlotKind::Card, "long", earlyLong, 3500);
+    SlotHudPayload lateShort = pill2;
+    lateShort.title = "Shorter Pill";
+    arb.PushTransient(3, HudSlotKind::Card, "short", lateShort, 3000);
+    arb.TickExpirations(3100, restores, clears);
+    CHECK(clears.empty());
+    CHECK(restores.size() == 1);
+    CHECK(restores[0].second.title == "Longer Pill");
+    arb.TickExpirations(3600, restores, clears);
+    CHECK(clears.empty());
+    CHECK(restores.size() == 1);
+    CHECK(restores[0].second.title == "Turkiye Arena");
+
+    // Same ownerKey replacement refreshes expiration without leaving duplicate stack entry
+    arb.PushTransient(3, HudSlotKind::Card, "dup", pill1, 4000);
+    arb.PushTransient(3, HudSlotKind::Card, "dup", pill2, 5000);
+    arb.TickExpirations(4100, restores, clears);
+    CHECK(restores.empty() && clears.empty());
+    arb.TickExpirations(5100, restores, clears);
+    CHECK(restores.size() == 1 && restores[0].second.title == "Turkiye Arena");
+
+    // Stats slot without persistent Metric emits outClears on PopTransient
+    SlotHudPayload summary;
+    summary.kind = HudSlotKind::Stats;
+    summary.title = "Round Summary";
+    summary.rows.push_back(SlotHudRow{"Winner", "", "Mirage", Tone::Ok, -1.0f, false});
+    arb.PushTransient(3, HudSlotKind::Stats, "summary", summary, 0);
+    std::optional<SlotHudPayload> popRestore;
+    bool popClear = false;
+    CHECK(arb.PopTransient(3, HudSlotKind::Stats, "summary", popRestore, popClear));
+    CHECK(!popRestore.has_value() && popClear);
+
+    // Tracker slot with persistent KeyHints restores KeyHints when PollTracker pops
+    SlotHudPayload keyHints;
+    keyHints.kind = HudSlotKind::Tracker;
+    keyHints.title = "KISAYOLLAR";
+    keyHints.rows.push_back(SlotHudRow{"!bildirimler", "", "Ayarlar", Tone::Info, -1.0f, false});
+    CHECK(arb.SetPersistent(3, HudSlotKind::Tracker, keyHints));
+
+    SlotHudPayload pollTracker;
+    pollTracker.kind = HudSlotKind::Tracker;
+    pollTracker.title = "Next Map?";
+    pollTracker.tag = "18s";
+    pollTracker.rows.push_back(SlotHudRow{"1. Mirage", "", "3", Tone::Accent, 0.75f, false});
+    arb.PushTransient(3, HudSlotKind::Tracker, "poll_tracker", pollTracker, 0);
+    CHECK(arb.ActivePayload(3, HudSlotKind::Tracker)->title == "Next Map?");
+    CHECK(arb.PopTransient(3, HudSlotKind::Tracker, "poll_tracker", popRestore, popClear));
+    CHECK(popRestore.has_value() && !popClear);
+    CHECK(popRestore->title == "KISAYOLLAR");
+
+    // [RF-3] OnPlayerOptOutOrDisconnect clears BOTH persistent and transient state so restores never fire
+    CHECK(arb.SetPersistent(7, HudSlotKind::Card, brand));
+    CHECK(arb.SetPersistent(7, HudSlotKind::Stats, summary));
+    CHECK(arb.SetPersistent(7, HudSlotKind::Tracker, keyHints));
+    arb.PushTransient(7, HudSlotKind::Card, "p_dc", pill1, 9000);
+    arb.PushTransient(7, HudSlotKind::Stats, "s_dc", summary, 9000);
+    arb.PushTransient(7, HudSlotKind::Tracker, "t_dc", pollTracker, 9000);
+
+    arb.OnPlayerOptOutOrDisconnect(7);
+    CHECK(!arb.HasPersistent(7, HudSlotKind::Card) && !arb.HasActiveTransient(7, HudSlotKind::Card));
+    CHECK(!arb.HasPersistent(7, HudSlotKind::Stats) && !arb.HasActiveTransient(7, HudSlotKind::Stats));
+    CHECK(!arb.HasPersistent(7, HudSlotKind::Tracker) && !arb.HasActiveTransient(7, HudSlotKind::Tracker));
+    CHECK(!arb.ActivePayload(7, HudSlotKind::Card).has_value());
+
+    arb.TickExpirations(10000, restores, clears);
+    CHECK(restores.empty());
+    CHECK(clears.empty());
+}
+
+void TestOpenMenuGuardDefersAutoPrompt()
+{
+    // [RF-4] Auto-triggered menus defer when any menu is already open; manual commands open immediately
+    CHECK(ShouldDeferAutoMenu(true, true) == true);
+    CHECK(ShouldDeferAutoMenu(true, false) == false);
+    CHECK(ShouldDeferAutoMenu(false, true) == false);
+    CHECK(ShouldDeferAutoMenu(false, false) == false);
+}
+
 } // namespace
 
 int main()
@@ -1150,6 +1300,8 @@ int main()
     run("RuleEngineVisibilityBudgetAndDryRun", TestRuleEngineVisibilityBudgetAndDryRun);
     run("InteractivePollAndCountdown", TestInteractivePollAndCountdown);
     run("PersistentStoreAtomicRoundTrip", TestPersistentStoreAtomicRoundTrip);
+    run("SlotArbitratorPreemptionAndOptOut", TestSlotArbitratorPreemptionAndOptOut);
+    run("OpenMenuGuardDefersAutoPrompt", TestOpenMenuGuardDefersAutoPrompt);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
