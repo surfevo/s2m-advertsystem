@@ -18,6 +18,14 @@ namespace s2m_advertsystem
 class SoundService
 {
 public:
+    SoundService() = default;
+    ~SoundService() { Unload(); }
+
+    SoundService(const SoundService&) = delete;
+    SoundService& operator=(const SoundService&) = delete;
+    SoundService(SoundService&&) = delete;
+    SoundService& operator=(SoundService&&) = delete;
+
     /// Binds non-owning configuration and persistent preference dependencies.
     void Initialize(const AdvertConfig* config, PersistentStore* store = nullptr);
 
@@ -58,6 +66,7 @@ private:
 
     const AdvertConfig* m_config = nullptr;
     PersistentStore* m_store = nullptr;
+    ISource2ModGameSystems* m_gameSystems = nullptr;
     int m_gsId = 0;
 };
 

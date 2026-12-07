@@ -43,11 +43,13 @@ void SoundService::Load()
 
 void SoundService::Unload()
 {
-    if (m_gsId != 0 && g_pSource2ModGameSystems)
+    ISource2ModGameSystems* gameSystems = m_gameSystems ? m_gameSystems : g_pSource2ModGameSystems;
+    if (m_gsId != 0 && gameSystems)
     {
-        g_pSource2ModGameSystems->Destroy(m_gsId);
+        gameSystems->Destroy(m_gsId);
     }
     m_gsId = 0;
+    m_gameSystems = nullptr;
 }
 
 bool SoundService::PrecacheSoundEvents(ISource2ModGameSystems* gameSystems)
@@ -83,6 +85,7 @@ bool SoundService::PrecacheSoundEvents(ISource2ModGameSystems* gameSystems)
         return false;
     }
 
+    m_gameSystems = gameSystems;
     m_gsId = gsId;
     return true;
 }
