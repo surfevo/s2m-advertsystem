@@ -33,6 +33,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
         src/core/mini_json.cpp
         src/core/json_codec.cpp
         src/core/text_formatter.cpp
+        src/core/rule_engine.cpp
     )
 
     target_include_directories(s2m-advertsystem PRIVATE
@@ -62,6 +63,7 @@ add_executable(s2m-advertsystem_tests
     src/core/mini_json.cpp
     src/core/json_codec.cpp
     src/core/text_formatter.cpp
+    src/core/rule_engine.cpp
 )
 
 target_include_directories(s2m-advertsystem_tests PRIVATE

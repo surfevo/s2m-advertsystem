@@ -3,6 +3,7 @@
 #include "core/json_codec.h"
 #include "core/mini_json.h"
 #include "core/player_state.h"
+#include "core/rule_engine.h"
 #include "core/text_formatter.h"
 
 #include <cmath>
@@ -513,6 +514,284 @@ void TestTextFormatterSinglePassAndSanitize()
     CHECK(panoTrunc == "1234567...");
 }
 
+void TestMapWildcardNegationAndMidnightWindow()
+{
+    // [RF-2] Glob wildcards ('*', '?'), case-insensitivity, and '!' negation override regardless of order
+    CHECK(RuleEngine::MatchesMapRules({}, "de_dust2") == true);
+    CHECK(RuleEngine::MatchesMapRules({"de_*", "!de_dust2"}, "de_dust2") == false);
+    CHECK(RuleEngine::MatchesMapRules({"!de_dust2", "de_*"}, "de_dust2") == false);
+    CHECK(RuleEngine::MatchesMapRules({"de_*", "!de_dust2"}, "de_mirage") == true);
+    CHECK(RuleEngine::MatchesMapRules({"DE_*", "!DE_DUST2"}, "de_Mirage") == true);
+    CHECK(RuleEngine::MatchesMapRules({"DE_*", "!DE_DUST2"}, "de_Dust2") == false);
+    CHECK(RuleEngine::MatchesMapRules({"de_?ust2"}, "de_dust2") == true);
+    CHECK(RuleEngine::MatchesMapRules({"de_?ust2"}, "de_ust2") == false);
+    CHECK(RuleEngine::MatchesMapRules({"!surf_*"}, "de_mirage") == true);
+    CHECK(RuleEngine::MatchesMapRules({"!surf_*"}, "surf_mesa") == false);
+
+    // [RF-2] Midnight wrap-around window 22:00..04:00
+    DeliveryRule nightRule;
+    nightRule.time_window_start = "22:00";
+    nightRule.time_window_end = "04:00";
+    CHECK(RuleEngine::MatchesScheduleWindow(nightRule, 1, 23 * 60 + 30, 0) == true);
+    CHECK(RuleEngine::MatchesScheduleWindow(nightRule, 1, 1 * 60 + 15, 0) == true);
+    CHECK(RuleEngine::MatchesScheduleWindow(nightRule, 1, 14 * 60 + 0, 0) == false);
+    CHECK(RuleEngine::MatchesScheduleWindow(nightRule, 1, 22 * 60 + 0, 0) == true);
+    CHECK(RuleEngine::MatchesScheduleWindow(nightRule, 1, 4 * 60 + 0, 0) == true);
+
+    // Normal same-day window, days_of_week, weekday parser, and ISO-8601 UTC bounds
+    DeliveryRule dayRule;
+    dayRule.days_of_week = {1, 5}; // Monday, Friday
+    dayRule.time_window_start = "09:00";
+    dayRule.time_window_end = "17:00";
+    dayRule.start_date_utc = "2026-12-01";
+    dayRule.end_date_utc = "2026-12-07T12:00:00Z";
+
+    int64_t dec04Epoch = 0;
+    int64_t dec07LateEpoch = 0;
+    int64_t nov30Epoch = 0;
+    CHECK(RuleEngine::TryParseIso8601Utc("2026-12-04T10:00:00Z", dec04Epoch));
+    CHECK(RuleEngine::TryParseIso8601Utc("2026-12-07T18:00:00Z", dec07LateEpoch));
+    CHECK(RuleEngine::TryParseIso8601Utc("2026-11-30T23:59:59Z", nov30Epoch));
+
+    CHECK(RuleEngine::MatchesScheduleWindow(dayRule, 1, 12 * 60, dec04Epoch) == true);
+    CHECK(RuleEngine::MatchesScheduleWindow(dayRule, 2, 12 * 60, dec04Epoch) == false); // Tuesday not in {1,5}
+    CHECK(RuleEngine::MatchesScheduleWindow(dayRule, 1, 18 * 60, dec04Epoch) == false); // Outside 09:00..17:00
+    CHECK(RuleEngine::MatchesScheduleWindow(dayRule, 1, 12 * 60, nov30Epoch) == false); // Before start_date_utc
+    CHECK(RuleEngine::MatchesScheduleWindow(dayRule, 1, 12 * 60, dec07LateEpoch) == false); // After end_date_utc
+
+    int wd = -1;
+    CHECK(RuleEngine::TryParseWeekday("Sunday", wd) && wd == 0);
+    CHECK(RuleEngine::TryParseWeekday("mon", wd) && wd == 1);
+    CHECK(RuleEngine::TryParseWeekday("FRIDAY", wd) && wd == 5);
+    CHECK(!RuleEngine::TryParseWeekday("notaday", wd));
+
+    // CheckGlobalConditions failure reasons
+    BroadcastEntry entry;
+    entry.id = "global_test";
+    entry.rule.min_players = 4;
+    entry.rule.max_players = 20;
+    entry.rule.min_round = 2;
+    entry.rule.max_round = 10;
+    entry.rule.maps = {"de_*", "!de_dust2"};
+
+    RuleContext ctx;
+    ctx.map_name = "de_mirage";
+    ctx.human_players = 10;
+    ctx.current_round = 3;
+
+    SkipReason reason = SkipReason::None;
+    CHECK(RuleEngine::CheckGlobalConditions(entry, ctx, reason) && reason == SkipReason::None);
+
+    ctx.human_players = 2;
+    CHECK(!RuleEngine::CheckGlobalConditions(entry, ctx, reason) && reason == SkipReason::PlayerCount);
+    ctx.human_players = 10;
+
+    ctx.current_round = 1;
+    CHECK(!RuleEngine::CheckGlobalConditions(entry, ctx, reason) && reason == SkipReason::RoundRange);
+    ctx.current_round = 3;
+
+    ctx.map_name = "de_dust2";
+    CHECK(!RuleEngine::CheckGlobalConditions(entry, ctx, reason) && reason == SkipReason::MapMismatch);
+    ctx.map_name = "de_mirage";
+
+    entry.enabled = false;
+    CHECK(!RuleEngine::CheckGlobalConditions(entry, ctx, reason) && reason == SkipReason::Disabled);
+}
+
+void TestRuleEngineVisibilityBudgetAndDryRun()
+{
+    BudgetConfig budget;
+    budget.max_toasts_per_minute = 2;
+    budget.max_prompts_per_5min = 1;
+    budget.combat_safe_seconds = 4;
+
+    RuleContext ctx;
+    ctx.map_name = "de_mirage";
+    ctx.human_players = 10;
+    ctx.current_round = 3;
+    ctx.phase = MatchPhase::LiveRound;
+    ctx.now_tick_ms = 100'000;
+    ctx.now_utc_epoch = 1'799'900'000LL;
+    ctx.local_weekday = 3;
+    ctx.local_minutes_of_day = 12 * 60;
+
+    BroadcastEntry entry;
+    entry.id = "promo_banner";
+    entry.category = Category::Ad;
+    entry.priority = Priority::Normal;
+    entry.channel = Channel::Toast;
+    entry.rule.visibility = Visibility::CombatSafe;
+    entry.rule.defer_if_blocked = true;
+
+    PlayerSlotState slot;
+    slot.active = true;
+    slot.slot = 0;
+    slot.steam_id64 = 76561198000000010ULL;
+    slot.team = 2;
+    slot.is_alive = true;
+    slot.last_combat_ms = 97'500; // 2500ms ago (< 4000ms)
+
+    // 1. CombatSafe blocks when now_ms - last_combat_ms < 4000 (defer_if_blocked=true -> should_defer=true)
+    RuleEvaluation eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot);
+    CHECK(!eval.deliver_now && eval.should_defer && eval.reason == SkipReason::Deferred);
+
+    entry.rule.defer_if_blocked = false;
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot);
+    CHECK(!eval.deliver_now && !eval.should_defer && eval.reason == SkipReason::VisibilityBlocked);
+    entry.rule.defer_if_blocked = true;
+
+    // Allows when >= 4000ms
+    slot.last_combat_ms = 96'000; // 4000ms ago
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot);
+    CHECK(eval.deliver_now && !eval.should_defer && eval.reason == SkipReason::None);
+
+    // Allows when player is dead even if last_combat_ms was recent
+    slot.last_combat_ms = 99'000;
+    slot.is_alive = false;
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot);
+    CHECK(eval.deliver_now && !eval.should_defer && eval.reason == SkipReason::None);
+
+    // 2. QuietMode & MutedCategories block Normal priority, allow Critical priority
+    PlayerPersistentProfile profile;
+    profile.muted_categories = {Category::Ad};
+
+    ctx.quiet_mode = true;
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot, &profile);
+    CHECK(!eval.deliver_now && eval.reason == SkipReason::QuietMode);
+
+    ctx.quiet_mode = false;
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot, &profile);
+    CHECK(!eval.deliver_now && eval.reason == SkipReason::CategoryMuted);
+
+    // Attention budget exceeded for Normal, bypassed by Critical
+    slot.toast_timestamps_ms = {50'000, 80'000}; // 2 within 60s window at now_tick_ms=100'000
+    profile.muted_categories.clear();
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot, &profile);
+    CHECK(!eval.deliver_now && eval.reason == SkipReason::BudgetExceeded);
+
+    // Critical bypasses QuietMode, CategoryMuted, and AttentionBudget
+    ctx.quiet_mode = true;
+    profile.muted_categories = {Category::Ad};
+    entry.priority = Priority::Critical;
+    eval = RuleEngine::EvaluateForPlayer(entry, ctx, budget, slot, &profile);
+    CHECK(eval.deliver_now && !eval.should_defer && eval.reason == SkipReason::None);
+
+    // Reset for remaining filter checks
+    entry.priority = Priority::Normal;
+    ctx.quiet_mode = false;
+    profile.muted_categories.clear();
+    slot.toast_timestamps_ms = {30'000, 80'000}; // 30'000 expired (> 60s ago), only 1 in window
+
+    // Prompt budget check (300s window)
+    slot.prompt_timestamps_ms = {ctx.now_tick_ms - 100'000};
+    CHECK(!RuleEngine::HasAttentionBudget(slot, Channel::Prompt, budget, ctx.now_tick_ms));
+    slot.prompt_timestamps_ms = {ctx.now_tick_ms - 300'000};
+    CHECK(RuleEngine::HasAttentionBudget(slot, Channel::Prompt, budget, ctx.now_tick_ms));
+
+    // Team, Permission, Dismissed/Snoozed, Playtime, Cooldown, Session/Lifetime caps
+    BroadcastEntry filtered = entry;
+    filtered.rule.visibility = Visibility::Always;
+    filtered.rule.teams = {TargetTeam::CT};
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile);
+    CHECK(eval.reason == SkipReason::TeamMismatch);
+
+    filtered.rule.teams = {TargetTeam::Playing};
+    filtered.rule.require_permission = "vip.access";
+    auto permFn = [](uint64_t steamId, const std::string& perm) {
+        return steamId == 76561198000000010ULL && perm == "vip.access";
+    };
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.deliver_now);
+
+    filtered.rule.exclude_permission = "vip.access";
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::PermissionDenied);
+    filtered.rule.exclude_permission.clear();
+
+    profile.snoozed_until_epoch[filtered.id] = ctx.now_utc_epoch + 3600;
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::Snoozed);
+    profile.snoozed_until_epoch.clear();
+
+    profile.dismissed_ids.push_back(filtered.id);
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::Dismissed);
+    profile.dismissed_ids.clear();
+
+    filtered.rule.min_playtime_minutes = 60;
+    profile.total_playtime_minutes = 45;
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::PlaytimeRange);
+    filtered.rule.min_playtime_minutes = 0;
+
+    filtered.rule.cooldown_per_player_seconds = 30;
+    slot.item_cooldown_until_ms[filtered.id] = ctx.now_tick_ms + 5000;
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::Cooldown);
+    slot.item_cooldown_until_ms.clear();
+
+    filtered.rule.max_shows_per_session = 2;
+    slot.item_session_shows[filtered.id] = 2;
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::SessionCap);
+    slot.item_session_shows.clear();
+
+    filtered.rule.max_shows_lifetime = 3;
+    profile.lifetime_shows[filtered.id] = 3;
+    eval = RuleEngine::EvaluateForPlayer(filtered, ctx, budget, slot, &profile, permFn);
+    CHECK(eval.reason == SkipReason::LifetimeCap);
+    profile.lifetime_shows.clear();
+
+    // 3. SimulateBroadcast dry-run across active slots without mutating state
+    SlotStateTable table;
+    std::map<uint64_t, PlayerPersistentProfile> profiles;
+
+    // Slot 0: eligible (dead)
+    auto* s0 = table.Get(0);
+    s0->active = true;
+    s0->steam_id64 = 1001ULL;
+    s0->team = 2;
+    s0->is_alive = false;
+
+    // Slot 1: deferred (alive, in recent combat)
+    auto* s1 = table.Get(1);
+    s1->active = true;
+    s1->steam_id64 = 1002ULL;
+    s1->team = 3;
+    s1->is_alive = true;
+    s1->last_combat_ms = 99'000;
+
+    // Slot 2: muted category
+    auto* s2 = table.Get(2);
+    s2->active = true;
+    s2->steam_id64 = 1003ULL;
+    s2->team = 2;
+    s2->is_alive = false;
+    profiles[1003ULL].muted_categories = {Category::Ad};
+
+    // Slot 3: budget exceeded
+    auto* s3 = table.Get(3);
+    s3->active = true;
+    s3->steam_id64 = 1004ULL;
+    s3->team = 3;
+    s3->is_alive = false;
+    s3->toast_timestamps_ms = {80'000, 90'000};
+
+    const DryRunReport report = RuleEngine::SimulateBroadcast(entry, ctx, budget, table, profiles);
+    CHECK(report.item_id == entry.id);
+    CHECK(report.eligible_count == 1);
+    CHECK(report.deferred_count == 1);
+    CHECK(report.skip_counts.at(SkipReason::Deferred) == 1);
+    CHECK(report.skip_counts.at(SkipReason::CategoryMuted) == 1);
+    CHECK(report.skip_counts.at(SkipReason::BudgetExceeded) == 1);
+    CHECK(s0->toast_timestamps_ms.empty() && s1->deferred_queue.empty());
+
+    const std::string summary = report.FormatSummary();
+    CHECK(summary.find("promo_banner") != std::string::npos);
+    CHECK(summary.find("eligible=1") != std::string::npos);
+    CHECK(summary.find("deferred=1") != std::string::npos);
+}
+
 } // namespace
 
 int main()
@@ -536,6 +815,8 @@ int main()
     run("PushPayloadMalformedAndBase64", TestPushPayloadMalformedAndBase64);
     run("DeferredQueueTtlAndCoalesce", TestDeferredQueueTtlAndCoalesce);
     run("TextFormatterSinglePassAndSanitize", TestTextFormatterSinglePassAndSanitize);
+    run("MapWildcardNegationAndMidnightWindow", TestMapWildcardNegationAndMidnightWindow);
+    run("RuleEngineVisibilityBudgetAndDryRun", TestRuleEngineVisibilityBudgetAndDryRun);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
