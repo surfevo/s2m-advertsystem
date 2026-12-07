@@ -2413,7 +2413,7 @@ uint64_t AdvertRuntime::ResolveSteamId(int slot, CCSPlayerController* ctrl)
     }
     if (g_pSource2ModClients)
     {
-        const std::string auth = g_pSource2ModClients->GetAuthId(CPlayerSlot(slot), SOURCE2MOD_AUTH_STEAMID64, false);
+        const std::string auth = g_pSource2ModClients->GetAuthId(CPlayerSlot(slot), SOURCE2MOD_AUTHID_STEAMID64, false);
         if (!auth.empty())
         {
             char* endp = nullptr;
@@ -2428,11 +2428,11 @@ bool AdvertRuntime::MatchesTargetTeam(TargetTeam filter, int playerTeam) noexcep
 {
     switch (filter)
     {
-    case TargetTeam::All:              return true;
-    case TargetTeam::Spectator:        return playerTeam <= 1;
-    case TargetTeam::Terrorist:        return playerTeam == 2;
-    case TargetTeam::CounterTerrorist: return playerTeam == 3;
-    case TargetTeam::Playing:          return playerTeam == 2 || playerTeam == 3;
+    case TargetTeam::All:     return true;
+    case TargetTeam::Spec:    return playerTeam <= 1;
+    case TargetTeam::T:       return playerTeam == 2;
+    case TargetTeam::CT:      return playerTeam == 3;
+    case TargetTeam::Playing: return playerTeam == 2 || playerTeam == 3;
     }
     return true;
 }
