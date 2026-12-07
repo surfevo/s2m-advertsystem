@@ -40,6 +40,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
         src/ui/hud_bridge.cpp
         src/ui/advert_menus.cpp
         src/ui/command_handler.cpp
+        src/api/public_api.cpp
         src/runtime/sound_service.cpp
         src/runtime/external_service.cpp
         src/runtime/advert_runtime.cpp

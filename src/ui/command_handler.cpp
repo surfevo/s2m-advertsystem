@@ -36,7 +36,7 @@ void CommandHandler::Load()
     const char* adminPerm = cmds.admin_permission.empty() ? nullptr : cmds.admin_permission.c_str();
 
     // Admin menu / instant broadcast
-    auto handleAdverts = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    auto handleAdverts = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         const std::string body = args.ArgS() ? args.ArgS() : "";
         if (!body.empty())
@@ -54,19 +54,19 @@ void CommandHandler::Load()
     if (cmds.duyuru != cmds.adverts)
         RegisterCmd(cmds.duyuru, handleAdverts, adminPerm);
 
-    RegisterCmd(cmds.pillduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.pillduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const std::string body = args.ArgS() ? args.ArgS() : "";
         if (body.empty()) { Reply(ctx, "Usage: !pillduyuru <message>"); return; }
         m_runtime->TriggerPill("DUYURU", "Duyuru", body, Tone::Accent);
     }, adminPerm);
 
-    RegisterCmd(cmds.sesliduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.sesliduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         if (args.ArgC() < 2) { Reply(ctx, "Usage: !sesliduyuru <clip_id>"); return; }
         const bool ok = m_runtime->PlayAudioClip(args.Arg(1));
         Reply(ctx, ok ? "Audio clip played." : "Audio clip not found.");
     }, adminPerm);
 
-    RegisterCmd(cmds.gerisayim, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.gerisayim, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         if (args.ArgC() < 2) { Reply(ctx, "Usage: !gerisayim <sec|dur> [title]"); return; }
         const std::string first = args.Arg(1);
         if (first == "dur" || first == "stop")
@@ -89,7 +89,7 @@ void CommandHandler::Load()
         m_runtime->StartCountdown(sec, title, {}, "Admin", Tone::Warn);
     }, adminPerm);
 
-    RegisterCmd(cmds.anket, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.anket, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         if (args.ArgC() >= 2)
         {
             const std::string a1 = args.Arg(1);
@@ -115,24 +115,24 @@ void CommandHandler::Load()
         m_runtime->StartPoll(req, false);
     }, adminPerm);
 
-    RegisterCmd(cmds.nabiz, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.nabiz, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         if (!m_runtime->StartQuickFeedback(false))
             Reply(ctx, "Feedback pulse is disabled.");
     }, adminPerm);
 
-    RegisterCmd(cmds.sessizmod, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.sessizmod, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const bool next = !m_runtime->IsQuietMode();
         m_runtime->SetQuietMode(next);
         Reply(ctx, next ? "Quiet mode: ON" : "Quiet mode: OFF");
     }, adminPerm);
 
-    RegisterCmd(cmds.sonrakiduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.sonrakiduyuru, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const bool ok = m_runtime->BroadcastNextScheduled(true);
         Reply(ctx, ok ? "Broadcast sent." : "No eligible broadcast.");
     }, adminPerm);
 
     // Player commands
-    RegisterCmd(cmds.oy, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.oy, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot < 0) return;
         if (args.ArgC() < 2)
@@ -161,12 +161,12 @@ void CommandHandler::Load()
             Reply(ctx, "Vote failed: " + res.error_key);
     });
 
-    RegisterCmd(cmds.bildirimler, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.bildirimler, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot >= 0 && m_menus) m_menus->OpenPreferencesMenu(slot);
     });
 
-    auto openInbox = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    auto openInbox = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot >= 0 && m_menus) m_menus->OpenInboxMenu(slot);
     };
@@ -174,22 +174,22 @@ void CommandHandler::Load()
     if (!cmds.inbox_alias.empty() && cmds.inbox_alias != cmds.inbox)
         RegisterCmd(cmds.inbox_alias, openInbox);
 
-    RegisterCmd(cmds.yenilikler, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.yenilikler, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot >= 0 && m_menus) m_menus->OpenChangelogMotd(slot);
     });
 
-    RegisterCmd(cmds.hosgeldin, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.hosgeldin, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot >= 0 && m_menus) m_menus->OpenWelcomeMotd(slot, false);
     });
 
-    RegisterCmd(cmds.kisayollar, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd(cmds.kisayollar, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot >= 0 && m_menus) m_menus->OpenQuickGridMenu(slot);
     });
 
-    RegisterCmd(cmds.duyurukapat, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.duyurukapat, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot < 0) return;
         Category cat = Category::Ad;
@@ -204,7 +204,7 @@ void CommandHandler::Load()
         Reply(ctx, std::string("Muted category: ") + std::string(ToString(cat)));
     });
 
-    RegisterCmd(cmds.duyuruac, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd(cmds.duyuruac, [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const int slot = ctx.GetPlayerSlot().Get();
         if (slot < 0) return;
         Category cat = Category::Ad;
@@ -220,7 +220,7 @@ void CommandHandler::Load()
     });
 
     // Server/Admin console commands
-    auto handleReload = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    auto handleReload = [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         std::string err;
         const bool ok = m_runtime->ReloadConfig(&err);
         Reply(ctx, ok ? "s2m-advertsystem config reloaded." : ("Reload failed: " + err));
@@ -229,11 +229,11 @@ void CommandHandler::Load()
     if (cmds.advertsystem_reload != "s2m_advert_reload")
         RegisterCmd("s2m_advert_reload", handleReload, adminPerm);
 
-    RegisterCmd("s2m_advert_diag", [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&) {
+    RegisterCmd("s2m_advert_diag", [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs&, bool) {
         Reply(ctx, m_runtime->BuildDiagnosticsReport());
     }, adminPerm);
 
-    RegisterCmd("s2m_advert_push", [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args) {
+    RegisterCmd("s2m_advert_push", [this](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
         const std::string raw = args.ArgS() ? args.ArgS() : "";
         if (!m_external || raw.empty())
         {

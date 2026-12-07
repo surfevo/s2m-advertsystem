@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "general": {
+    "enabled": true,
+    "enable_prefix": true,
+    "prefix": "[gold][Duyuru][default]",
+    "server_name_override": "",
+    "server_domain": "play.sunucunuz.com",
+    "discord_invite": "discord.gg/sunucunuz",
+    "website_url": "sunucunuz.com",
+    "default_language": "tr",
+    "skip_bots": true,
+    "quiet_mode": false,
+    "snapshot_interval_seconds": 30,
+    "log_to_console": true,
+    "debug": false
+  },
+  "hud": {
+    "prefer_custom_hud": true,
+    "fallback_to_chat_when_hud_hidden": true,
+    "show_brand_corner": true,
+    "brand_title": "{SERVERNAME}",
+    "brand_mode": "CS2",
+    "brand_meta_template": "{MAP} | {PLAYERS}/{MAXPLAYERS}",
+    "enable_live_ticker": true,
+    "ticker_visibility": "always",
+    "ticker_rotate_seconds": 12,
+    "ticker_badge": "LIVE",
+    "ticker_right_template": "{SHORTTIME}",
+    "ticker_items": [
+      "Discord: {DISCORD} | Harita: {MAP}",
+      "Bildirim ayarlari icin !bildirimler, gecmis icin !inbox yazabilirsiniz."
+    ],
+    "default_toast_duration_seconds": 6.0,
+    "default_pill_duration_seconds": 6.0,
+    "default_prompt_duration_seconds": 12.0,
+    "poll_use_mouse": false,
+    "enable_metric_widget": true,
+    "metric_visibility": "dead_or_spec",
+    "metric_eyebrow": "SUNUCU",
+    "metric_value_template": "{PLAYERS}/{MAXPLAYERS}",
+    "metric_unit": "oyuncu",
+    "metric_label": "{MAP}",
+    "metric_sub_template": "Skor T {SCORE_T} : {SCORE_CT} CT",
+    "metric_refresh_seconds": 10,
+    "enable_keyhints_widget": false,
+    "keyhints_visibility": "dead_or_spec",
+    "keyhints_title": "KISAYOLLAR",
+    "keyhints_items": [
+      { "key": "!kisayollar", "label": "Hizli Erisim" },
+      { "key": "!bildirimler", "label": "Bildirim Ayarlari" },
+      { "key": "!inbox", "label": "Gelen Kutusu" }
+    ],
+    "enable_quick_grid": true,
+    "quick_grid_eyebrow": "SUNUCU MERKEZI",
+    "quick_grid_title": "Hizli Erisim",
+    "quick_grid_hint": "Bir secenek secin",
+    "quick_grid_tiles": [
+      { "id": "prefs", "icon": "bell", "title": "Bildirimler", "subtitle": "HUD ve ses ayarlari", "command": "bildirimler", "tone": "info" },
+      { "id": "inbox", "icon": "mail", "title": "Gelen Kutusu", "subtitle": "Son 15 duyuru", "command": "inbox", "tone": "accent" },
+      { "id": "changelog", "icon": "sparkles", "title": "Yenilikler", "subtitle": "Surum notlari", "command": "yenilikler", "tone": "gold" },
+      { "id": "welcome", "icon": "home", "title": "Hos Geldin", "subtitle": "Sunucu rehberi", "command": "hosgeldin", "tone": "ok" }
+    ]
+  },
+  "budget": {
+    "max_toasts_per_minute": 4,
+    "max_prompts_per_5min": 2,
+    "coalesce_window_seconds": 15,
+    "combat_safe_seconds": 4,
+    "deferred_max_queue_per_player": 6,
+    "deferred_default_ttl_seconds": 45,
+    "join_flood_guard_seconds": 10
+  },
+  "sound": {
+    "enable_sounds": true,
+    "sound_cooldown_seconds": 3,
+    "default_toast_sound": "UI.ButtonRolloverLarge",
+    "default_pill_sound": "UI.ButtonRolloverLarge",
+    "default_announce_sound": "UI.RankUp",
+    "default_prompt_sound": "UI.ButtonClick",
+    "default_poll_sound": "UI.ButtonClick",
+    "default_countdown_tick_sound": "UI.CounterBeep",
+    "default_countdown_finish_sound": "UI.RoundEnd",
+    "default_volume": 0.8,
+    "default_pitch": 1.0
+  },
+  "audio": {
+    "enabled": true,
+    "default_volume": 0.8,
+    "default_pitch": 1.0,
+    "precache_sound_event_files": [],
+    "clips": []
+  },
+  "welcome": {
+    "enabled": true,
+    "delay_seconds": 5,
+    "mode": "toast+chat",
+    "title": "Hos Geldin {NAME}!",
+    "message": "{SERVERNAME} sunucusuna hos geldin. !bildirimler ile tercihlerini yonetebilirsin.",
+    "chat_message": "[gold][Hos Geldin][default] {NAME}, [lime]{MAP}[default] haritasindasin! Yardim icin [yellow]!kisayollar[default].",
+    "tone": "ok",
+    "duration_seconds": 8.0,
+    "sound_event": "",
+    "motd_title": "{SERVERNAME} - Hos Geldin",
+    "motd_sections": [
+      { "title": "Sunucu Kurallari", "body": "Saygili olun, hile ve toksik davranislardan kacinin." },
+      { "title": "Topluluk", "body": "Discord: {DISCORD} | Web: {WEBSITE}" }
+    ],
+    "public_join_enabled": true,
+    "public_join_mode": "chat",
+    "public_join_message": "[lime]+ [default]{NAME} [grey]sunucuya katildi.",
+    "public_leave_enabled": true,
+    "public_leave_mode": "chat",
+    "public_leave_message": "[red]- [default]{NAME} [grey]sunucudan ayrildi."
+  },
+  "changelog": {
+    "enabled": true,
+    "current_version": "1.0.0",
+    "notify_on_join": true,
+    "notify_delay_seconds": 10,
+    "notify_title": "Yeni Guncelleme v{CHANGELOG_VERSION}",
+    "notify_message": "Yenilikleri gormek icin !yenilikler yazabilirsin.",
+    "tone": "gold",
+    "entries": [
+      {
+        "version": "1.0.0",
+        "date": "2026-12-07",
+        "title": "Ilk Surum",
+        "items": [
+          "Sifirdan Source2Mod C++20 duyuru ve etkileşim motoru",
+          "CustomhudManager_s2m Panorama HUD + CenterHtmlMenu/Chat fallback",
+          "Canli anket, geri sayim, CTA kartlari ve bildirim merkezi"
+        ]
+      }
+    ]
+  },
+  "broadcasts": {
+    "enabled": true,
+    "mode": "sequential",
+    "interval_seconds": 90,
+    "initial_delay_seconds": 20,
+    "skip_when_empty": true,
+    "entries": [
+      {
+        "id": "discord_invite",
+        "enabled": true,
+        "weight": 2,
+        "category": "social",
+        "priority": "normal",
+        "channel": "toast_and_chat",
+        "tone": "accent",
+        "title": "Discord Toplulugu",
+        "text": "Etkinlikler ve destek icin: {DISCORD}",
+        "chat_text": "[lightblue]Discord Toplulugumuza Katil:[default] [gold]{DISCORD}",
+        "localized_title": { "en": "Discord Community" },
+        "localized_text": { "en": "Join us for events & support: {DISCORD}" },
+        "localized_chat_text": { "en": "[lightblue]Join our Discord:[default] [gold]{DISCORD}" },
+        "duration_seconds": 6.0,
+        "rule": { "enabled": true, "visibility": "combat_safe", "defer_if_blocked": true }
+      },
+      {
+        "id": "server_status",
+        "enabled": true,
+        "weight": 1,
+        "category": "info",
+        "priority": "normal",
+        "channel": "pill",
+        "tone": "info",
+        "badge": "SUNUCU",
+        "title": "{SERVERNAME}",
+        "text": "Harita: {MAP} | Oyuncular: {PLAYERS}/{MAXPLAYERS}",
+        "localized_title": { "en": "{SERVERNAME}" },
+        "localized_text": { "en": "Map: {MAP} | Players: {PLAYERS}/{MAXPLAYERS}" },
+        "duration_seconds": 6.0,
+        "rule": { "enabled": true, "visibility": "always", "defer_if_blocked": false }
+      }
+    ]
+  },
+  "feedback": {
+    "enabled": true,
+    "auto_trigger_before_map_end": true,
+    "trigger_before_map_end_seconds": 120,
+    "duration_seconds": 25,
+    "question": "Bu harita ve sunucu deneyimini nasil buldun?",
+    "options": ["Harika", "Iyi", "Orta", "Kotu"],
+    "map_ending_notice_enabled": true,
+    "map_ending_notice_seconds": 60,
+    "map_ending_notice_text": "Harita {TIMELEFT} icinde degisecek!",
+    "post_to_discord": true
+  },
+  "discord": {
+    "enabled": false,
+    "webhook_url": "",
+    "bot_username": "S2M AdvertSystem",
+    "avatar_url": "",
+    "send_admin_broadcasts": true,
+    "send_poll_results": true,
+    "send_feedback_summaries": true,
+    "timeout_seconds": 5
+  },
+  "commands": {
+    "admin_permission": "advertsystem.admin",
+    "adverts": "adverts",
+    "duyuru": "duyuru",
+    "pillduyuru": "pillduyuru",
+    "sesliduyuru": "sesliduyuru",
+    "gerisayim": "gerisayim",
+    "anket": "anket",
+    "oy": "oy",
+    "nabiz": "nabiz",
+    "yenilikler": "yenilikler",
+    "hosgeldin": "hosgeldin",
+    "inbox": "inbox",
+    "inbox_alias": "duyurular",
+    "bildirimler": "bildirimler",
+    "sessizmod": "sessizmod",
+    "duyurukapat": "duyurukapat",
+    "duyuruac": "duyuruac",
+    "sonrakiduyuru": "sonrakiduyuru",
+    "kisayollar": "kisayollar",
+    "advertsystem_reload": "advertsystem_reload"
+  },
+  "quick_presets": [
+    { "id": "restart_10", "label": "Restart 10s", "channel": "announce", "tone": "danger", "title": "Sunucu Yeniden Basliyor", "text": "Lutfen bekleyin", "countdown_seconds": 10 },
+    { "id": "rules_warn", "label": "Kural Hatirlatma", "channel": "toast_and_chat", "tone": "warn", "title": "Kural Hatirlatma", "text": "Mikrofon ve sohbet kurallarina uyunuz.", "duration_seconds": 7.0 }
+  ],
+  "countdown_targets": []
+}

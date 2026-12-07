@@ -1,0 +1,118 @@
+{
+  "advert.menu.admin_title": {
+    "tr": "AdvertSystem Yonetim",
+    "en": "AdvertSystem Admin"
+  },
+  "advert.menu.presets": {
+    "tr": "Hizli Sablonlar",
+    "en": "Quick Presets"
+  },
+  "advert.menu.next_ad": {
+    "tr": "Siradaki Duyuruyu Yayinla",
+    "en": "Broadcast Next Scheduled"
+  },
+  "advert.menu.dry_run": {
+    "tr": "Dry-Run Simulator",
+    "en": "Dry-Run Simulator"
+  },
+  "advert.menu.replay": {
+    "tr": "Son Duyurulari Tekrarla",
+    "en": "Replay Recent"
+  },
+  "advert.menu.quiet_mode": {
+    "tr": "Sessiz Mod",
+    "en": "Quiet Mode"
+  },
+  "advert.menu.diagnostics": {
+    "tr": "Canli Teshis (Konsol)",
+    "en": "Live Diagnostics (Console)"
+  },
+  "advert.menu.reload": {
+    "tr": "Config Yenile",
+    "en": "Reload Config"
+  },
+  "advert.menu.prefs_title": {
+    "tr": "Bildirim Tercihleri",
+    "en": "Notification Preferences"
+  },
+  "advert.menu.pref_hud": {
+    "tr": "Panorama HUD",
+    "en": "Panorama HUD"
+  },
+  "advert.menu.pref_sounds": {
+    "tr": "Bildirim Sesleri",
+    "en": "Notification Sounds"
+  },
+  "advert.menu.pref_lang": {
+    "tr": "Dil",
+    "en": "Language"
+  },
+  "advert.menu.inbox_title": {
+    "tr": "Gelen Kutusu",
+    "en": "Announcement Inbox"
+  },
+  "advert.menu.changelog_title": {
+    "tr": "Yenilikler",
+    "en": "Changelog"
+  },
+  "advert.menu.snooze": {
+    "tr": "Sonra Hatirlat",
+    "en": "Snooze"
+  },
+  "advert.menu.dismiss_forever": {
+    "tr": "Bir Daha Gosterme",
+    "en": "Don't Show Again"
+  },
+  "advert.menu.empty": {
+    "tr": "(Kayit yok)",
+    "en": "(Empty)"
+  },
+  "advert.menu.prev": {
+    "tr": "Onceki",
+    "en": "Prev"
+  },
+  "advert.menu.next": {
+    "tr": "Sonraki",
+    "en": "Next"
+  },
+  "advert.menu.close": {
+    "tr": "Kapat",
+    "en": "Close"
+  },
+  "advert.msg.next_sent": {
+    "tr": "Siradaki duyuru yayinlandi.",
+    "en": "Next scheduled broadcast sent."
+  },
+  "advert.msg.no_eligible": {
+    "tr": "Yayinlanacak uygun duyuru bulunamadi.",
+    "en": "No eligible broadcast found."
+  },
+  "advert.msg.quiet_on": {
+    "tr": "Sessiz mod ACILDI.",
+    "en": "Quiet mode ENABLED."
+  },
+  "advert.msg.quiet_off": {
+    "tr": "Sessiz mod KAPATILDI.",
+    "en": "Quiet mode DISABLED."
+  },
+  "advert.msg.diag_printed": {
+    "tr": "Teshis raporu konsola yazdirildi.",
+    "en": "Diagnostics report printed to console."
+  },
+  "advert.msg.reloaded": {
+    "tr": "Ayarlar basariyla yenilendi.",
+    "en": "Configuration reloaded successfully."
+  },
+  "advert.msg.replayed": {
+    "tr": "Duyuru tekrar yayinlandi.",
+    "en": "Announcement replayed."
+  },
+  "advert.msg.vote_recorded": {
+    "tr": "Oyunuz kaydedildi!",
+    "en": "Your vote has been recorded!"
+  },
+  "advert.msg.vote_changed": {
+    "tr": "Oyunuz guncellendi!",
+    "en": "Your vote has been updated!"
+  }
+}
