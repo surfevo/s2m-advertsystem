@@ -6,10 +6,14 @@
 #include "core/player_state.h"
 #include "core/rule_engine.h"
 #include "core/text_formatter.h"
+#include "storage/persistent_store.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -955,6 +959,170 @@ void TestInteractivePollAndCountdown()
     CHECK(!cd.IsActive());
 }
 
+void TestPersistentStoreAtomicRoundTrip()
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path tempDir = fs::temp_directory_path(ec) / "s2m_advertsystem_store_test";
+    CHECK(!ec);
+    fs::remove_all(tempDir, ec);
+
+    struct TempDirGuard
+    {
+        fs::path path;
+        ~TempDirGuard()
+        {
+            std::error_code cleanupEc;
+            fs::remove_all(path, cleanupEc);
+        }
+    } guard{tempDir};
+
+    PersistentStore store;
+    store.Initialize(tempDir.string());
+    CHECK(store.Load());
+    CHECK(store.LastError().empty());
+    CHECK(fs::exists(tempDir));
+
+    const uint64_t sid = 76561198012345678ULL;
+    CHECK(store.FindPlayer(sid) == nullptr);
+    CHECK(store.IsHudEnabled(sid) == true);
+    CHECK(store.IsSoundsMuted(sid) == false);
+    CHECK(store.IsCategoryMuted(sid, Category::Ad) == false);
+
+    // Mutate player preferences & session/dismissal state
+    store.SetHudEnabled(sid, false);
+    CHECK(store.ToggleCategoryMute(sid, Category::Ad) == true);
+    store.SetSoundsMuted(sid, true);
+    store.SetLanguageOverride(sid, "en");
+    store.MarkSessionStart(sid, 1799900000LL);
+    store.AddPlaytimeMinutes(sid, 12.5, 1799900100LL);
+    store.AddPlaytimeMinutes(sid, 0.5, 1799900130LL);
+    store.SetLastSeenChangelogVersion(sid, "1.0.0");
+    store.SnoozeItem(sid, "discord_community", 24, 1799900000LL);
+    store.DismissForever(sid, "vip_cta");
+    store.IncrementLifetimeShow(sid, "discord_community");
+
+    // Mutate analytics
+    store.RecordImpression("discord_community", 1799900200LL);
+    store.RecordDeferred("discord_community");
+    store.RecordClick("discord_community");
+    store.RecordDismiss("discord_community");
+    store.RecordOptOutAfter("discord_community");
+    store.RecordAudioAnnouncement();
+
+    PollHistoryEntry pollRec;
+    pollRec.timestamp_epoch = 1799900250LL;
+    pollRec.question = "Next map?";
+    pollRec.options = {"Mirage", "Inferno"};
+    pollRec.counts = {7, 3};
+    pollRec.total_votes = 10;
+    pollRec.winner_index = 0;
+    pollRec.winner_label = "Mirage";
+    pollRec.is_feedback = false;
+    store.RecordPollHistory(pollRec);
+
+    FeedbackHistoryEntry fbRec;
+    fbRec.timestamp_epoch = 1799900300LL;
+    fbRec.map_name = "de_mirage";
+    fbRec.question = "Server pulse?";
+    fbRec.options = {"Great", "Good"};
+    fbRec.counts = {9, 2};
+    fbRec.total_votes = 11;
+    store.RecordFeedbackHistory(fbRec);
+
+    CHECK(store.IsPlayersDirty());
+    CHECK(store.IsAnalyticsDirty());
+
+    LiveStateSnapshot snap;
+    snap.updated_epoch = 1799900400LL;
+    snap.customhud_connected = true;
+    snap.quiet_mode = false;
+    snap.current_map = "de_mirage";
+    snap.round_phase = MatchPhase::LiveRound;
+    snap.online_players = 16;
+    snap.deferred_queue_size = 2;
+
+    CHECK(store.FlushIfDirty(&snap, true));
+    CHECK(store.LastError().empty());
+    CHECK(!store.IsPlayersDirty());
+    CHECK(!store.IsAnalyticsDirty());
+    CHECK(fs::exists(store.PlayersPath()));
+    CHECK(fs::exists(store.AnalyticsPath()));
+    CHECK(fs::exists(store.StatePath()));
+
+    // Verify zero leftover .tmp files
+    for (const auto& entry : fs::directory_iterator(tempDir))
+    {
+        CHECK(entry.path().extension() != ".tmp");
+    }
+
+    // Verify state.json parses cleanly
+    {
+        std::ifstream ifs(store.StatePath(), std::ios::binary);
+        CHECK(ifs.is_open());
+        std::string stateRaw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        std::string parseErr;
+        JsonValue stateDoc = MiniJson::Parse(stateRaw, &parseErr);
+        CHECK(parseErr.empty() && stateDoc.IsObject());
+        CHECK(stateDoc.GetString("current_map") == "de_mirage");
+        CHECK(stateDoc.GetInt("online_players") == 16);
+    }
+
+    // Reload into a fresh PersistentStore and verify all fields persist
+    PersistentStore reloaded;
+    reloaded.Initialize(tempDir.string());
+    CHECK(reloaded.Load());
+    CHECK(reloaded.LastError().empty());
+    CHECK(!reloaded.IsPlayersDirty());
+    CHECK(!reloaded.IsAnalyticsDirty());
+
+    CHECK(reloaded.IsHudEnabled(sid) == false);
+    CHECK(reloaded.IsCategoryMuted(sid, Category::Ad) == true);
+    CHECK(reloaded.IsSoundsMuted(sid) == true);
+    const PlayerPersistentProfile* profile = reloaded.FindPlayer(sid);
+    CHECK(profile != nullptr);
+    CHECK(profile->language_override == "en");
+    CHECK(profile->session_count == 1);
+    CHECK(profile->total_playtime_minutes == 13);
+    CHECK(profile->last_seen_changelog_version == "1.0.0");
+    CHECK(profile->lifetime_shows.at("discord_community") == 1);
+
+    bool isSnoozed = false;
+    CHECK(reloaded.IsDismissedOrSnoozed(sid, "vip_cta", 1799900500LL, isSnoozed) && !isSnoozed);
+    CHECK(reloaded.IsDismissedOrSnoozed(sid, "discord_community", 1799900500LL, isSnoozed) && isSnoozed);
+    CHECK(!reloaded.IsDismissedOrSnoozed(sid, "discord_community", 1799900000LL + 24 * 3600LL, isSnoozed) && !isSnoozed);
+
+    const AnalyticsData& analytics = reloaded.Analytics();
+    CHECK(analytics.total_deliveries == 1);
+    CHECK(analytics.total_audio == 1);
+    CHECK(analytics.total_polls == 1);
+    CHECK(analytics.items.at("discord_community").impressions == 1);
+    CHECK(analytics.items.at("discord_community").deferred == 1);
+    CHECK(analytics.items.at("discord_community").clicks == 1);
+    CHECK(analytics.items.at("discord_community").dismisses == 1);
+    CHECK(analytics.items.at("discord_community").opt_outs_after == 1);
+    CHECK(analytics.poll_history.size() == 1 && analytics.poll_history[0].winner_label == "Mirage");
+    CHECK(analytics.feedback_history.size() == 1 && analytics.feedback_history[0].map_name == "de_mirage");
+
+    // Second flush with no dirty state still succeeds and updates state.json cleanly when forced
+    snap.online_players = 18;
+    CHECK(reloaded.FlushIfDirty(&snap, true));
+    for (const auto& entry : fs::directory_iterator(tempDir))
+    {
+        CHECK(entry.path().extension() != ".tmp");
+    }
+
+    // Corrupted JSON file logs LastError without crashing
+    {
+        std::ofstream bad(reloaded.PlayersPath(), std::ios::binary | std::ios::trunc);
+        bad << "{broken";
+    }
+    PersistentStore corrupted;
+    corrupted.Initialize(tempDir.string());
+    CHECK(!corrupted.Load());
+    CHECK(!corrupted.LastError().empty());
+}
+
 } // namespace
 
 int main()
@@ -981,6 +1149,7 @@ int main()
     run("MapWildcardNegationAndMidnightWindow", TestMapWildcardNegationAndMidnightWindow);
     run("RuleEngineVisibilityBudgetAndDryRun", TestRuleEngineVisibilityBudgetAndDryRun);
     run("InteractivePollAndCountdown", TestInteractivePollAndCountdown);
+    run("PersistentStoreAtomicRoundTrip", TestPersistentStoreAtomicRoundTrip);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
