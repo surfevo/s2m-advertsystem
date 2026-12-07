@@ -31,6 +31,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
     add_source2mod_plugin(s2m-advertsystem
         src/plugin.cpp
         src/core/mini_json.cpp
+        src/core/json_codec.cpp
     )
 
     target_include_directories(s2m-advertsystem PRIVATE
@@ -58,6 +59,7 @@ endif()
 add_executable(s2m-advertsystem_tests
     tests/test_advertsystem_core.cpp
     src/core/mini_json.cpp
+    src/core/json_codec.cpp
 )
 
 target_include_directories(s2m-advertsystem_tests PRIVATE

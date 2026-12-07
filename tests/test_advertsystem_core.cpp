@@ -1,11 +1,15 @@
 #include "core/advert_types.h"
+#include "core/config_models.h"
+#include "core/json_codec.h"
 #include "core/mini_json.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <string>
+#include <vector>
 
 using namespace s2m_advertsystem;
 
@@ -121,6 +125,191 @@ void TestMiniJsonAndEnums()
     CHECK(ToString(HudSlotKind::Stats) == "Stats");
 }
 
+void TestConfigCodecRoundTrip()
+{
+    const AdvertConfig defCfg = CreateDefaultConfig();
+    CHECK(!defCfg.broadcasts.entries.empty());
+    CHECK(!defCfg.quick_presets.empty());
+    CHECK(defCfg.commands.admin_permission == "advertsystem.admin");
+    CHECK(defCfg.commands.adverts == "adverts");
+    CHECK(defCfg.commands.duyuru == "duyuru");
+    CHECK(defCfg.commands.pillduyuru == "pillduyuru");
+    CHECK(defCfg.commands.sesliduyuru == "sesliduyuru");
+    CHECK(defCfg.commands.gerisayim == "gerisayim");
+    CHECK(defCfg.commands.anket == "anket");
+    CHECK(defCfg.commands.oy == "oy");
+    CHECK(defCfg.commands.nabiz == "nabiz");
+    CHECK(defCfg.commands.yenilikler == "yenilikler");
+    CHECK(defCfg.commands.hosgeldin == "hosgeldin");
+    CHECK(defCfg.commands.inbox == "inbox");
+    CHECK(defCfg.commands.bildirimler == "bildirimler");
+    CHECK(defCfg.commands.sessizmod == "sessizmod");
+    CHECK(defCfg.commands.duyurukapat == "duyurukapat");
+    CHECK(defCfg.commands.duyuruac == "duyuruac");
+    CHECK(defCfg.commands.sonrakiduyuru == "sonrakiduyuru");
+    CHECK(defCfg.commands.kisayollar == "kisayollar");
+    CHECK(defCfg.commands.advertsystem_reload == "advertsystem_reload");
+    CHECK(defCfg.hud.quick_grid_tiles.size() == 6);
+    CHECK(defCfg.broadcasts.entries[0].localized_title.count("tr") == 1);
+    CHECK(defCfg.broadcasts.entries[0].localized_title.count("en") == 1);
+
+    const std::string encodedCfg = JsonCodec::EncodeConfig(defCfg, true);
+    AdvertConfig decodedCfg;
+    std::vector<std::string> warnings;
+    CHECK(JsonCodec::DecodeConfig(encodedCfg, decodedCfg, warnings));
+    CHECK(warnings.empty());
+    CHECK(decodedCfg.commands.admin_permission == "advertsystem.admin");
+    CHECK(decodedCfg.broadcasts.entries.size() == defCfg.broadcasts.entries.size());
+    CHECK(decodedCfg.broadcasts.entries[0].id == defCfg.broadcasts.entries[0].id);
+    CHECK(decodedCfg.broadcasts.entries[0].localized_text.at("en") == defCfg.broadcasts.entries[0].localized_text.at("en"));
+    CHECK(decodedCfg.quick_presets.size() == defCfg.quick_presets.size());
+    CHECK(decodedCfg.hud.quick_grid_tiles.size() == defCfg.hud.quick_grid_tiles.size());
+    CHECK(decodedCfg.budget.max_toasts_per_minute == defCfg.budget.max_toasts_per_minute);
+
+    // Unknown enum value emits warning without failing config load
+    AdvertConfig warnCfg;
+    CHECK(JsonCodec::DecodeConfig(R"({"welcome":{"tone":"nonexistent_tone"}})", warnCfg, warnings));
+    CHECK(!warnings.empty());
+    CHECK(warnCfg.welcome.tone == Tone::Ok);
+
+    // Malformed config returns false with warning
+    CHECK(!JsonCodec::DecodeConfig("{bad_config", warnCfg, warnings));
+    CHECK(!warnings.empty());
+
+    // PlayerPersistentProfile round-trip
+    std::map<uint64_t, PlayerPersistentProfile> players;
+    PlayerPersistentProfile p1;
+    p1.hud_enabled = false;
+    p1.muted_categories = {Category::Ad, Category::Social};
+    p1.sounds_muted = true;
+    p1.language_override = "en";
+    p1.dismissed_ids = {"vip_cta"};
+    p1.snoozed_until_epoch["discord_community"] = 1800000000LL;
+    p1.lifetime_shows["discord_community"] = 7;
+    p1.last_seen_changelog_version = "1.0.0";
+    p1.total_playtime_minutes = 145;
+    p1.session_count = 4;
+    p1.last_seen_epoch = 1799900000LL;
+    players[76561198012345678ULL] = p1;
+
+    const std::string encodedPlayers = JsonCodec::EncodePlayers(players, true);
+    std::map<uint64_t, PlayerPersistentProfile> decodedPlayers;
+    std::string err;
+    CHECK(JsonCodec::DecodePlayers(encodedPlayers, decodedPlayers, err));
+    CHECK(err.empty());
+    CHECK(decodedPlayers.size() == 1);
+    const auto& dp = decodedPlayers.at(76561198012345678ULL);
+    CHECK(dp.hud_enabled == false);
+    CHECK(dp.muted_categories.size() == 2);
+    CHECK(dp.muted_categories[0] == Category::Ad);
+    CHECK(dp.muted_categories[1] == Category::Social);
+    CHECK(dp.sounds_muted == true);
+    CHECK(dp.language_override == "en");
+    CHECK(dp.dismissed_ids.size() == 1 && dp.dismissed_ids[0] == "vip_cta");
+    CHECK(dp.snoozed_until_epoch.at("discord_community") == 1800000000LL);
+    CHECK(dp.lifetime_shows.at("discord_community") == 7);
+    CHECK(dp.last_seen_changelog_version == "1.0.0");
+    CHECK(dp.total_playtime_minutes == 145);
+    CHECK(dp.session_count == 4);
+    CHECK(dp.last_seen_epoch == 1799900000LL);
+
+    // AnalyticsData round-trip & LiveStateSnapshot encoding
+    AnalyticsData analytics;
+    analytics.total_deliveries = 42;
+    analytics.total_audio = 5;
+    analytics.total_polls = 2;
+    analytics.items["discord_community"] = AnalyticsItemMetrics{20, 3, 4, 1, 0, 1799900100LL};
+    analytics.poll_history.push_back(PollHistoryEntry{1799900200LL, "Next map?", {"Mirage", "Inferno"}, {6, 4}, 10, 0, "Mirage", false});
+    analytics.feedback_history.push_back(FeedbackHistoryEntry{1799900300LL, "de_mirage", "Pulse?", {"Good", "Bad"}, {8, 1}, 9});
+
+    const std::string encodedAnalytics = JsonCodec::EncodeAnalytics(analytics, true);
+    AnalyticsData decodedAnalytics;
+    CHECK(JsonCodec::DecodeAnalytics(encodedAnalytics, decodedAnalytics, err));
+    CHECK(err.empty());
+    CHECK(decodedAnalytics.total_deliveries == 42);
+    CHECK(decodedAnalytics.items.at("discord_community").impressions == 20);
+    CHECK(decodedAnalytics.poll_history.size() == 1 && decodedAnalytics.poll_history[0].winner_label == "Mirage");
+    CHECK(decodedAnalytics.feedback_history.size() == 1 && decodedAnalytics.feedback_history[0].map_name == "de_mirage");
+
+    LiveStateSnapshot snap;
+    snap.updated_epoch = 1799900400LL;
+    snap.customhud_connected = true;
+    snap.quiet_mode = false;
+    snap.current_map = "de_mirage";
+    snap.round_phase = MatchPhase::LiveRound;
+    snap.online_players = 12;
+    snap.deferred_queue_size = 3;
+    snap.recent_deliveries.push_back(DeliveryRecordSnapshot{1799900390LL, "discord_community", Channel::Toast, Tone::Accent, "Discord", "Join"});
+    const std::string snapJson = JsonCodec::EncodeStateSnapshot(snap, false);
+    auto snapDoc = MiniJson::Parse(snapJson, &err);
+    CHECK(err.empty() && snapDoc.IsObject());
+    CHECK(snapDoc.GetString("current_map") == "de_mirage");
+    CHECK(snapDoc.GetBool("customhud_connected") == true);
+}
+
+void TestPushPayloadMalformedAndBase64()
+{
+    PushPayload payload;
+    std::string err;
+
+    // 1. Valid snake_case JSON (poll with options, items, tiles)
+    const std::string pollJson = R"({"action":"poll","question":"Next event?","options":["Surf","Bhop"],"seconds":20,"min_win_percent":60,"team":"Playing"})";
+    CHECK(JsonCodec::DecodePushPayload(pollJson, payload, err));
+    CHECK(err.empty());
+    CHECK(payload.action == "poll");
+    CHECK(payload.question == "Next event?");
+    CHECK(payload.options.size() == 2 && payload.options[0] == "Surf" && payload.options[1] == "Bhop");
+    CHECK(payload.seconds == 20);
+    CHECK(payload.min_win_percent == 60);
+    CHECK(payload.team == TargetTeam::Playing);
+
+    const std::string gridJson = R"({"action":"quickgrid","title":"Hub","items":[{"key":"!oy","label":"Vote"}],"tiles":[{"id":"t1","icon":"star","title":"VIP","subtitle":"Info","command":"vip","tone":"gold"}]})";
+    CHECK(JsonCodec::DecodePushPayload(gridJson, payload, err));
+    CHECK(err.empty());
+    CHECK(payload.action == "quickgrid");
+    CHECK(payload.items.size() == 1 && payload.items[0].key == "!oy" && payload.items[0].label == "Vote");
+    CHECK(payload.tiles.size() == 1 && payload.tiles[0].tone == Tone::Gold && payload.tiles[0].command == "vip");
+
+    // 2. Valid base64:<encoded> payload
+    const std::string b64Payload = "base64:eyJhY3Rpb24iOiJ0b2FzdCIsInRpdGxlIjoiVklQIiwidGV4dCI6IkFjdGl2ZSIsInRvbmUiOiJnb2xkIiwiZHVyYXRpb25fc2Vjb25kcyI6OC41LCJ0YXJnZXRfc2xvdCI6M30=";
+    CHECK(JsonCodec::DecodePushPayload(b64Payload, payload, err));
+    CHECK(err.empty());
+    CHECK(payload.action == "toast");
+    CHECK(payload.title == "VIP");
+    CHECK(payload.text == "Active");
+    CHECK(payload.tone == Tone::Gold);
+    CHECK(std::fabs(payload.duration_seconds - 8.5f) < 0.001f);
+    CHECK(payload.target_slot == 3);
+
+    // 3. All 14 allowed actions must succeed
+    const char* allowedActions[] = {
+        "toast", "pill", "announce", "countdown", "stop_countdown",
+        "poll", "stop_poll", "audio", "quiet_mode", "metric",
+        "keyhints", "summary", "quickgrid", "nextad"
+    };
+    for (const char* act : allowedActions)
+    {
+        const std::string raw = std::string(R"({"action":")") + act + R"("})";
+        CHECK(JsonCodec::DecodePushPayload(raw, payload, err));
+        CHECK(err.empty());
+        CHECK(payload.action == act);
+    }
+
+    // 4. Malformed JSON, corrupted Base64, missing/unknown action must return false with non-empty error
+    CHECK(!JsonCodec::DecodePushPayload("", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("{broken", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("[1,2,3]", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:!!!bad!!!", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:abc", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:ab=c", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:====", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload("base64:e30=", payload, err) && !err.empty()); // "{}" missing action
+    CHECK(!JsonCodec::DecodePushPayload(R"({"action":"unknown_action"})", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload(R"({"action":"Toast"})", payload, err) && !err.empty());
+    CHECK(!JsonCodec::DecodePushPayload(R"({"title":"missing action"})", payload, err) && !err.empty());
+}
+
 } // namespace
 
 int main()
@@ -140,6 +329,8 @@ int main()
     };
 
     run("MiniJsonAndEnums", TestMiniJsonAndEnums);
+    run("ConfigCodecRoundTrip", TestConfigCodecRoundTrip);
+    run("PushPayloadMalformedAndBase64", TestPushPayloadMalformedAndBase64);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
