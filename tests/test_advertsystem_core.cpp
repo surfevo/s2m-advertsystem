@@ -1,5 +1,6 @@
 #include "core/advert_types.h"
 #include "core/config_models.h"
+#include "core/interactive_engine.h"
 #include "core/json_codec.h"
 #include "core/mini_json.h"
 #include "core/player_state.h"
@@ -792,6 +793,168 @@ void TestRuleEngineVisibilityBudgetAndDryRun()
     CHECK(summary.find("deferred=1") != std::string::npos);
 }
 
+void TestInteractivePollAndCountdown()
+{
+    // 1. PollState: inactive rejection, duration clamp, blank filter, 4-option cap, and fallback
+    PollState poll;
+    CHECK(!poll.IsActive());
+    auto inactiveVote = poll.CastVote(1001ULL, 0, 1, 1000);
+    CHECK(!inactiveVote.accepted && inactiveVote.error_key == "poll_inactive");
+
+    PollRequest fallbackReq;
+    fallbackReq.question = "  Restart server?  ";
+    fallbackReq.duration_seconds = 3; // clamps to 10
+    fallbackReq.options = {{"   ", "cmd0"}, {"OnlyOne", "cmd1"}};
+    poll.Start(fallbackReq, 10'000);
+    CHECK(poll.IsActive());
+    CHECK(poll.Question() == "Restart server?");
+    CHECK(poll.RemainingSeconds(10'000) == 10);
+    CHECK(poll.OptionCount() == 2);
+    CHECK(poll.OptionLabels()[0] == "Evet" && poll.OptionLabels()[1] == "Hayir");
+    auto emptyFinish = poll.Finish();
+    CHECK(!poll.IsActive());
+    CHECK(!emptyFinish.had_winner && !emptyFinish.is_tie && emptyFinish.total_votes == 0 && emptyFinish.winner_command.empty());
+
+    // 2. Cap at 4 options (ignoring blanks), vote replacement by steamId & slot, and min_win_percent gating
+    PollRequest req;
+    req.eyebrow = "  ANKET  ";
+    req.question = "  Next map?  ";
+    req.duration_seconds = 400; // clamps to 180
+    req.min_win_percent = 60.0f;
+    req.options = {
+        {"", "skip_blank"},
+        {"Mirage", "map de_mirage"},
+        {"Inferno", "map de_inferno"},
+        {"Nuke", "map de_nuke"},
+        {"Dust2", "map de_dust2"},
+        {"Ancient", "map de_ancient"}
+    };
+    const int64_t pollStart = 50'000;
+    poll.Start(req, pollStart);
+    CHECK(poll.IsActive());
+    CHECK(poll.Eyebrow() == "ANKET");
+    CHECK(poll.RemainingSeconds(pollStart) == 180);
+    CHECK(poll.OptionCount() == 4);
+    CHECK(poll.OptionLabels()[0] == "Mirage");
+    CHECK(poll.OptionLabels()[3] == "Dust2"); // 5th valid option ("Ancient") capped out
+
+    // Invalid option and expired checks
+    CHECK(!poll.CastVote(1001ULL, 0, 0, pollStart + 1000).accepted);
+    CHECK(!poll.CastVote(1001ULL, 0, 5, pollStart + 1000).accepted);
+    CHECK(!poll.CastVote(1001ULL, 0, 1, pollStart + 180'000).accepted);
+    CHECK(poll.IsExpired(pollStart + 180'000));
+
+    // Player 1001 votes option 1 (Mirage), then switches to option 2 (Inferno)
+    auto v1 = poll.CastVote(1001ULL, 0, 1, pollStart + 1000);
+    CHECK(v1.accepted && !v1.changed_vote && v1.option_index == 0);
+    CHECK(poll.TotalVotes() == 1 && poll.Counts()[0] == 1);
+
+    auto v1Change = poll.CastVote(1001ULL, 0, 2, pollStart + 2000);
+    CHECK(v1Change.accepted && v1Change.changed_vote && v1Change.option_index == 1);
+    CHECK(poll.TotalVotes() == 1 && poll.Counts()[0] == 0 && poll.Counts()[1] == 1);
+
+    // Idempotent repeat vote for same option
+    auto v1Same = poll.CastVote(1001ULL, 0, 2, pollStart + 2500);
+    CHECK(v1Same.accepted && !v1Same.changed_vote && poll.TotalVotes() == 1 && poll.Counts()[1] == 1);
+
+    // Additional votes: 2 for Inferno (3 total), 1 for Mirage, 1 via slot fallback (steamId=0) for Nuke -> 3/5 = 60%
+    CHECK(poll.CastVote(1002ULL, 1, 2, pollStart + 3000).accepted);
+    CHECK(poll.CastVote(1003ULL, 2, 1, pollStart + 3000).accepted);
+    CHECK(poll.CastVote(0ULL, 4, 3, pollStart + 3000).accepted);
+    // Change slot 4 vote from Nuke to Mirage -> Mirage=2, Inferno=2 (tie at 50% if 4 votes)
+    CHECK(poll.CastVote(0ULL, 4, 1, pollStart + 3500).changed_vote);
+    CHECK(poll.TotalVotes() == 4 && poll.Counts()[0] == 2 && poll.Counts()[1] == 2 && poll.Counts()[2] == 0);
+
+    // Add 1 more vote for Inferno -> Inferno=3/5 = 60.0% >= 60.0%
+    CHECK(poll.CastVote(1004ULL, 5, 2, pollStart + 4000).accepted);
+    const ActivePollSnapshot pollSnap = poll.Snapshot(pollStart + 4000);
+    CHECK(pollSnap.active && pollSnap.total_votes == 5 && pollSnap.remaining_seconds == 176);
+
+    PollResult winRes = poll.Finish(true);
+    CHECK(!poll.IsActive());
+    CHECK(winRes.had_winner && !winRes.is_tie);
+    CHECK(winRes.winner_index == 1 && winRes.winner_label == "Inferno");
+    CHECK(winRes.winner_command == "map de_inferno");
+    CHECK(winRes.total_votes == 5);
+    CHECK(std::fabs(winRes.winner_percent - 60.0f) < 0.01f);
+
+    // Below min_win_percent: unique leader with 50% < 60% clears winner_command
+    req.min_win_percent = 60.0f;
+    poll.Start(req, pollStart);
+    CHECK(poll.CastVote(2001ULL, 0, 1, pollStart + 100).accepted);
+    CHECK(poll.CastVote(2002ULL, 1, 1, pollStart + 100).accepted);
+    CHECK(poll.CastVote(2003ULL, 2, 2, pollStart + 100).accepted);
+    CHECK(poll.CastVote(2004ULL, 3, 3, pollStart + 100).accepted);
+    PollResult lowPctRes = poll.Finish(false);
+    CHECK(!lowPctRes.had_winner && !lowPctRes.is_tie);
+    CHECK(lowPctRes.winner_index == 0 && lowPctRes.winner_label == "Mirage");
+    CHECK(lowPctRes.winner_command.empty());
+
+    // Tie on max votes: is_tie=true, had_winner=false, winner_command empty
+    req.min_win_percent = 0.0f;
+    poll.Start(req, pollStart);
+    CHECK(poll.CastVote(3001ULL, 0, 1, pollStart + 100).accepted);
+    CHECK(poll.CastVote(3002ULL, 1, 2, pollStart + 100).accepted);
+    PollResult tieRes = poll.Finish();
+    CHECK(tieRes.is_tie && !tieRes.had_winner && tieRes.winner_index == -1 && tieRes.winner_command.empty());
+
+    // Feedback pulse request helper
+    FeedbackConfig fbCfg;
+    fbCfg.duration_seconds = 25;
+    poll.Start(PollState::MakeFeedbackRequest(fbCfg), pollStart);
+    CHECK(poll.IsFeedback() && poll.OptionCount() == 4 && poll.Question() == fbCfg.question);
+    PollResult fbRes = poll.Finish();
+    CHECK(fbRes.is_feedback && fbRes.option_labels.size() == 4);
+
+    // 3. CountdownState: clamping, M:SS formatting, 5 Hz pct_step in 5% increments, Danger<=5s, finish
+    CountdownState cd;
+    CHECK(!cd.IsActive());
+    CHECK(!cd.Step(1000).active);
+
+    cd.Start(900, "  Event  ", "  Join now  ", "Admin", Tone::Info, 1000);
+    CHECK(cd.IsActive() && cd.TotalSeconds() == 600);
+    CHECK(cd.Title() == "Event" && cd.Subtitle() == "Join now");
+    auto snapLong = cd.Snapshot(1000);
+    CHECK(snapLong.active && snapLong.total_seconds == 600 && snapLong.remaining_seconds == 600);
+    CHECK(CountdownState::FormatRemainingTime(65) == "1:05");
+    CHECK(CountdownState::FormatRemainingTime(60) == "1:00");
+    CHECK(CountdownState::FormatRemainingTime(9) == "9s");
+    cd.Stop();
+    CHECK(!cd.IsActive());
+
+    const int64_t cdStart = 20'000;
+    cd.Start(10, "Warmup End", "Get ready", "Admin", Tone::Warn, cdStart);
+    CHECK(cd.IsActive() && cd.TotalSeconds() == 10);
+
+    // Step at 5 Hz (every 200ms) from 20'000 to 30'000
+    bool saw5PctStep = false;
+    bool sawDangerTransition = false;
+    int prevPct = 100;
+    for (int64_t t = cdStart + 200; t < cdStart + 10'000; t += 200)
+    {
+        CountdownTick tick = cd.Step(t);
+        CHECK(tick.active && !tick.finished);
+        CHECK(tick.pct_step >= 0 && tick.pct_step <= 100);
+        CHECK((tick.pct_step % 5) == 0);
+        CHECK(tick.pct_step <= prevPct);
+        if (tick.step_changed && prevPct - tick.pct_step == 5)
+            saw5PctStep = true;
+        if (tick.remaining_sec > 5)
+            CHECK(tick.tone == Tone::Warn);
+        else
+        {
+            CHECK(tick.tone == Tone::Danger);
+            sawDangerTransition = true;
+        }
+        prevPct = tick.pct_step;
+    }
+    CHECK(saw5PctStep && sawDangerTransition);
+
+    CountdownTick endTick = cd.Step(cdStart + 10'000);
+    CHECK(!endTick.active && endTick.finished && endTick.remaining_sec == 0 && endTick.pct_step == 0);
+    CHECK(!cd.IsActive());
+}
+
 } // namespace
 
 int main()
@@ -817,6 +980,7 @@ int main()
     run("TextFormatterSinglePassAndSanitize", TestTextFormatterSinglePassAndSanitize);
     run("MapWildcardNegationAndMidnightWindow", TestMapWildcardNegationAndMidnightWindow);
     run("RuleEngineVisibilityBudgetAndDryRun", TestRuleEngineVisibilityBudgetAndDryRun);
+    run("InteractivePollAndCountdown", TestInteractivePollAndCountdown);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
