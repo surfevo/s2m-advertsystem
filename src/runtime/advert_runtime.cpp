@@ -859,7 +859,8 @@ bool AdvertRuntime::StartCountdown(
 {
     StopCountdown(false);
     const int64_t nowMs = NowMonotonicMs();
-    if (!m_countdown.Start(seconds, title, subtitle, startedBy, tone, nowMs))
+    m_countdown.Start(seconds, title, subtitle, startedBy, tone, nowMs);
+    if (!m_countdown.IsActive())
         return false;
 
     RenderCountdownToAll(m_countdown.RemainingSeconds(nowMs),
@@ -911,7 +912,8 @@ bool AdvertRuntime::StartPoll(const PollRequest& request, bool isAuto)
         FinishActivePoll(false);
 
     const int64_t nowMs = NowMonotonicMs();
-    if (!m_poll.Start(request, nowMs))
+    m_poll.Start(request, nowMs);
+    if (!m_poll.IsActive())
         return false;
 
     UpdatePollTrackerForAll();
@@ -1213,7 +1215,7 @@ bool AdvertRuntime::ExecutePushPayload(const PushPayload& payload, std::string& 
     {
         std::vector<SlotHudRow> rows;
         if (!payload.value.empty())
-            rows.push_back(SlotHudRow{payload.subtitle.empty() ? "Value" : payload.subtitle, payload.value, "", -1.0f, false, payload.tone});
+            rows.push_back(SlotHudRow{payload.subtitle.empty() ? "Value" : payload.subtitle, "", payload.value, payload.tone, -1.0f, false});
         ShowMetric(payload.title, rows, payload.tone, -1.0f, {}, {}, {}, {}, payload.team, payload.target_slot);
         outMessage = "metric updated";
         return true;
@@ -1228,7 +1230,7 @@ bool AdvertRuntime::ExecutePushPayload(const PushPayload& payload, std::string& 
     {
         std::vector<SlotHudRow> rows;
         if (!payload.text.empty())
-            rows.push_back(SlotHudRow{payload.subtitle.empty() ? "Info" : payload.subtitle, payload.text, "", -1.0f, false, payload.tone});
+            rows.push_back(SlotHudRow{payload.subtitle.empty() ? "Info" : payload.subtitle, "", payload.text, payload.tone, -1.0f, false});
         ShowSummary(payload.title, rows, payload.tone, payload.duration_seconds, -1.0f, {}, {}, {}, {}, payload.team, payload.target_slot);
         outMessage = "summary displayed";
         return true;
@@ -1439,7 +1441,13 @@ bool AdvertRuntime::HasPermission(int slot, const std::string& permission) const
     if (permission.empty()) return true;
     if (slot < 0) return true; // server console
     if (!g_pSource2ModPermissions) return false;
-    return g_pSource2ModPermissions->HasPermission(CPlayerSlot(slot), permission.c_str());
+    uint64_t steamId = 0;
+    if (const auto* st = m_slots.GetActive(slot))
+        steamId = st->steam_id64;
+    if (steamId == 0)
+        steamId = ResolveSteamId(slot, nullptr);
+    if (steamId == 0) return false;
+    return g_pSource2ModPermissions->HasPermission(steamId, permission.c_str());
 }
 
 bool AdvertRuntime::HasAdminPermission(int slot) const
@@ -1450,11 +1458,15 @@ bool AdvertRuntime::HasAdminPermission(int slot) const
 bool AdvertRuntime::IsPlayerVip(int slot, uint64_t steamId) const
 {
     if (!g_pSource2ModPermissions) return false;
-    if (steamId != 0)
-        return g_pSource2ModPermissions->HasPermission(steamId, "vip");
-    if (slot >= 0)
-        return g_pSource2ModPermissions->HasPermission(CPlayerSlot(slot), "vip");
-    return false;
+    if (steamId == 0 && slot >= 0)
+    {
+        if (const auto* st = m_slots.GetActive(slot))
+            steamId = st->steam_id64;
+        if (steamId == 0)
+            steamId = ResolveSteamId(slot, nullptr);
+    }
+    if (steamId == 0) return false;
+    return g_pSource2ModPermissions->HasPermission(steamId, "vip");
 }
 
 ServerTextContext AdvertRuntime::BuildServerContext() const
@@ -2004,12 +2016,14 @@ void AdvertRuntime::RefreshMetricForSlot(
     std::vector<SlotHudRow> rows;
     rows.push_back(SlotHudRow{
         m_formatter.Expand(m_config.hud.metric_label, srvCtx, &state, profile, isVip),
+        "",
         m_formatter.Expand(m_config.hud.metric_value_template, srvCtx, &state, profile, isVip) + " " + m_config.hud.metric_unit,
-        "", -1.0f, false, Tone::Info});
+        Tone::Info, -1.0f, false});
     rows.push_back(SlotHudRow{
         "Durum",
+        "",
         m_formatter.Expand(m_config.hud.metric_sub_template, srvCtx, &state, profile, isVip),
-        "", -1.0f, false, Tone::Neutral});
+        Tone::Neutral, -1.0f, false});
     m_hud->ShowMetric(slot, m_config.hud.metric_eyebrow, rows, Tone::Info);
 }
 
@@ -2071,8 +2085,9 @@ void AdvertRuntime::UpdatePollTrackerForAll()
         const int pctInt = static_cast<int>(std::round(pct * 100.0f));
         rows.push_back(SlotHudRow{
             std::to_string(i + 1) + ". " + labels[i],
+            "",
             std::to_string(c) + " (" + std::to_string(pctInt) + "%)",
-            "", pct, false, Tone::Accent});
+            Tone::Accent, pct, false});
     }
 
     const std::string tag = std::to_string(rem) + "s";

@@ -132,11 +132,11 @@ void* S2MAdvertSystemPlugin::OnSource2ModQuery(const char* pszIface, int* pRet)
 HookReturn<void> S2MAdvertSystemPlugin::OnClientPutInServer(ClientPutInServerContext& ctx, bool /*post*/)
 {
     m_runtime.OnClientPutInServer(ctx.slot.Get(), false);
-    return HookReturn<void>::Ignore();
+    return Action::Ignore;
 }
 
 HookReturn<void> S2MAdvertSystemPlugin::OnClientDisconnect(ClientDisconnectContext& ctx, bool /*post*/)
 {
     m_runtime.OnClientDisconnect(ctx.slot.Get());
-    return HookReturn<void>::Ignore();
+    return Action::Ignore;
 }

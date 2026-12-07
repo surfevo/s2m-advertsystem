@@ -348,6 +348,22 @@ public:
         return nullptr;
     }
 
+    PlayerSlotState* GetActive(int slot)
+    {
+        if (slot < 0 || slot >= kMaxSlots)
+            return nullptr;
+        auto& s = slots_[static_cast<size_t>(slot)];
+        return s.active ? &s : nullptr;
+    }
+
+    const PlayerSlotState* GetActive(int slot) const
+    {
+        if (slot < 0 || slot >= kMaxSlots)
+            return nullptr;
+        const auto& s = slots_[static_cast<size_t>(slot)];
+        return s.active ? &s : nullptr;
+    }
+
     const PlayerSlotState* FindBySteamId(uint64_t steamId64) const
     {
         if (steamId64 == 0)

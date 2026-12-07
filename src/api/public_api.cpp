@@ -355,25 +355,30 @@ bool AdvertPublicApi::IsPlayerOptedOut(int slot, int category) const
 void AdvertPublicApi::RegisterPlaceholder(const char* token, ExternalPlaceholderFn fn, void* userData)
 {
     if (!m_runtime || !token || !fn) return;
-    m_runtime->Formatter().RegisterPlaceholder(token, [fn, userData](int slot) -> std::string {
-        char buf[256]{};
-        if (fn(slot, buf, sizeof(buf), userData))
-            return std::string(buf);
-        return {};
-    });
+    m_runtime->Formatter().RegisterPlaceholder(
+        token,
+        [fn, userData](const ServerTextContext&, const PlayerSlotState* slotState, const PlayerPersistentProfile*, bool) -> std::string {
+            char buf[256]{};
+            const int slot = slotState ? slotState->slot : -1;
+            if (fn(slot, buf, sizeof(buf), userData))
+                return std::string(buf);
+            return {};
+        });
 }
 
 bool AdvertPublicApi::UnregisterPlaceholder(const char* token)
 {
     if (!m_runtime || !token) return false;
-    return m_runtime->Formatter().UnregisterPlaceholder(token);
+    const bool existed = m_runtime->Formatter().HasPlaceholder(token);
+    m_runtime->Formatter().UnregisterPlaceholder(token);
+    return existed;
 }
 
 bool AdvertPublicApi::RegisterStaticPlaceholder(const char* token, const char* value)
 {
     if (!m_runtime || !token || token[0] == '\0') return false;
     const std::string val = value ? value : "";
-    m_runtime->Formatter().RegisterPlaceholder(token, [val](int) { return val; });
+    m_runtime->Formatter().RegisterPlaceholder(token, [val]() { return val; });
     return true;
 }
 
