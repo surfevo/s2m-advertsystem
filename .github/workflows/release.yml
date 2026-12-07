@@ -1,0 +1,115 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux (x64)
+    runs-on: ubuntu-22.04
+    container: debian:11
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get install -y build-essential ninja-build git zlib1g-dev ca-certificates curl
+          curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build plugin and unit tests
+        run: cmake --build build --target s2m-advertsystem s2m-advertsystem_tests --parallel
+
+      - name: Run unit tests
+        run: ./build/s2m-advertsystem_tests
+
+      - name: Package Linux release
+        run: |
+          mkdir -p dist/addons/source2mod/plugins
+          mkdir -p dist/addons/source2mod/configs/s2m_advertsystem
+          mkdir -p dist/addons/source2mod/translations
+          mkdir -p dist/addons/source2mod/scripting/include
+          cp build/s2m-advertsystem.smx dist/addons/source2mod/plugins/
+          cp -r configs/s2m_advertsystem/* dist/addons/source2mod/configs/s2m_advertsystem/
+          cp translations/s2m-advertsystem.phrases.json dist/addons/source2mod/translations/
+          cp -r public dist/
+          cp public/scripting/s2m_advertsystem.inc dist/addons/source2mod/scripting/include/
+          cp README.md dist/
+          tar -czf s2m-advertsystem-linux.tar.gz -C dist .
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: s2m-advertsystem-linux
+          path: s2m-advertsystem-linux.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build plugin and unit tests
+        run: cmake --build build --config Release --target s2m-advertsystem s2m-advertsystem_tests --parallel
+
+      - name: Run unit tests
+        run: .\build\Release\s2m-advertsystem_tests.exe
+
+      - name: Package Windows release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\addons\source2mod\plugins | Out-Null
+          New-Item -ItemType Directory -Force dist\addons\source2mod\configs\s2m_advertsystem | Out-Null
+          New-Item -ItemType Directory -Force dist\addons\source2mod\translations | Out-Null
+          New-Item -ItemType Directory -Force dist\addons\source2mod\scripting\include | Out-Null
+          Copy-Item build\Release\s2m-advertsystem.smx dist\addons\source2mod\plugins\
+          Copy-Item -Recurse configs\s2m_advertsystem\* dist\addons\source2mod\configs\s2m_advertsystem\
+          Copy-Item translations\s2m-advertsystem.phrases.json dist\addons\source2mod\translations\
+          Copy-Item -Recurse public dist\
+          Copy-Item public\scripting\s2m_advertsystem.inc dist\addons\source2mod\scripting\include\
+          Copy-Item README.md dist\
+          Compress-Archive -Path dist\* -DestinationPath s2m-advertsystem-windows.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: s2m-advertsystem-windows
+          path: s2m-advertsystem-windows.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/s2m-advertsystem-linux/s2m-advertsystem-linux.tar.gz
+            artifacts/s2m-advertsystem-windows/s2m-advertsystem-windows.zip
