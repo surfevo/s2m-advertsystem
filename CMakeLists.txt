@@ -38,6 +38,8 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.cpp")
         src/core/slot_arbitrator.cpp
         src/storage/persistent_store.cpp
         src/ui/hud_bridge.cpp
+        src/runtime/sound_service.cpp
+        src/runtime/external_service.cpp
     )
 
     target_include_directories(s2m-advertsystem PRIVATE
