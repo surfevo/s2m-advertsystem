@@ -214,10 +214,11 @@ private:
     std::unique_ptr<IBaseMenu> CreateMenuInstance(int slot, const std::string& title, const MenuOptions& opts) const;
     void RenderPayload(int slot, const SlotHudPayload& payload) const;
     void HideRawSlot(int slot, HudSlotKind kind) const;
+    void RetireMenuIfGeneration(int slot, uint64_t gen);
 
     const AdvertConfig* m_config = nullptr;
     PersistentStore* m_store = nullptr;
-    PluginId m_customhudPluginId = 0;
+    PluginId m_customhudPluginId = -1;
 #if defined(S2M_ADVERTSYSTEM_HAS_CUSTOMHUD) && S2M_ADVERTSYSTEM_HAS_CUSTOMHUD
     ICustomhudManager* m_customhud = nullptr;
 #else

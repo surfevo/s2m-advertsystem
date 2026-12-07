@@ -288,6 +288,25 @@ SlotHudPayload BuildStatsPayload(
     return payload;
 }
 
+std::unique_ptr<CenterHtmlMenu> MakeCenterHtmlMenu(
+    const std::string& title,
+    int itemsPerPage = 6,
+    PostSelectAction postSelect = PostSelectAction::Nothing,
+    bool exitButton = true,
+    int timeoutSec = 0)
+{
+    auto menu = std::make_unique<CenterHtmlMenu>(title);
+    menu->TitleColor = "yellow";
+    menu->EnabledColor = "green";
+    menu->DisabledColor = "grey";
+    menu->CloseColor = "red";
+    menu->SetItemsPerPage(itemsPerPage);
+    menu->SetPostSelectAction(postSelect);
+    menu->SetExitButton(exitButton);
+    menu->SetTimeout(timeoutSec);
+    return menu;
+}
+
 } // namespace
 
 void HudBridge::Initialize(const AdvertConfig* config, PersistentStore* store)
@@ -306,9 +325,16 @@ void HudBridge::Unload()
 {
     if (g_pSource2ModMenus)
     {
+        std::vector<int> activeSlots;
+        activeSlots.reserve(m_activeMenus.size());
         for (const auto& [slot, active] : m_activeMenus)
         {
             (void)active;
+            activeSlots.push_back(slot);
+        }
+
+        for (int slot : activeSlots)
+        {
             if (CCSPlayerController* p = CCSPlayerController::FromSlot(slot))
                 g_pSource2ModMenus->CloseActiveMenu(p);
         }
@@ -319,7 +345,7 @@ void HudBridge::Unload()
     m_retiredPrev.clear();
     m_arbitrator.ResetAll();
     m_customhud = nullptr;
-    m_customhudPluginId = 0;
+    m_customhudPluginId = -1;
 }
 
 void HudBridge::OnAllPluginsLoaded()
@@ -335,10 +361,10 @@ void HudBridge::OnPluginLoad(PluginId /*id*/, const char* /*name*/)
 
 void HudBridge::OnPluginUnload(PluginId id)
 {
-    if (m_customhud && id != 0 && id == m_customhudPluginId)
+    if (m_customhud && id == m_customhudPluginId)
     {
         m_customhud = nullptr;
-        m_customhudPluginId = 0;
+        m_customhudPluginId = -1;
         m_arbitrator.ResetAll();
     }
 }
@@ -394,7 +420,7 @@ void HudBridge::AcquireCustomhud()
         return;
 
     int ret = SOURCE2MOD_IFACE_FAILED;
-    PluginId ownerId = 0;
+    PluginId ownerId = -1;
     ICustomhudManager* iface = nullptr;
     GET_SOURCE2MOD_IFACE(iface, ICustomhudManager, CUSTOMHUD_MANAGER_INTERFACE_VERSION, ret, &ownerId);
     if (ret == SOURCE2MOD_IFACE_OK && iface)
@@ -1299,16 +1325,7 @@ std::unique_ptr<IBaseMenu> HudBridge::CreateMenuInstance(int slot, const std::st
 #endif
     (void)slot;
     (void)opts;
-    auto menu = std::make_unique<CenterHtmlMenu>(title);
-    menu->TitleColor = "yellow";
-    menu->EnabledColor = "green";
-    menu->DisabledColor = "grey";
-    menu->CloseColor = "red";
-    menu->SetItemsPerPage(6);
-    menu->SetPostSelectAction(PostSelectAction::Nothing);
-    menu->SetExitButton(true);
-    menu->SetTimeout(0);
-    return menu;
+    return MakeCenterHtmlMenu(title);
 }
 
 IBaseMenu* HudBridge::MenuBuilder::AddPage(int slot, const HudBridge& bridge, const std::string& title, const MenuOptions& opts)
@@ -1342,6 +1359,16 @@ HudBridge::MenuBuilder HudBridge::BeginMenu(int slot, const std::string& title, 
     return BeginMenu(slot, title, opts);
 }
 
+void HudBridge::RetireMenuIfGeneration(int slot, uint64_t gen)
+{
+    auto it = m_activeMenus.find(slot);
+    if (it != m_activeMenus.end() && it->second.generation == gen)
+    {
+        m_retiredMenus.push_back(std::move(it->second.owned));
+        m_activeMenus.erase(it);
+    }
+}
+
 void HudBridge::OpenMenuOrFallback(CCSPlayerController* player, MenuBuilder&& builder)
 {
     if (!player || player->IsBot() || !player->IsConnected() || !builder.root)
@@ -1367,30 +1394,29 @@ void HudBridge::OpenMenuOrFallback(CCSPlayerController* player, MenuBuilder&& bu
     }
 
     auto customOnEnd = std::move(builder.on_end);
-    root->SetEndHandler([this, slot, gen, customOnEnd](CCSPlayerController* p, MenuEndReason reason) {
+    auto endHandler = [this, slot, gen, customOnEnd](CCSPlayerController* p, MenuEndReason reason) {
         if (customOnEnd)
             customOnEnd(p, reason);
 
-        auto it = m_activeMenus.find(slot);
-        if (it != m_activeMenus.end() && it->second.generation == gen)
-        {
-            m_retiredMenus.push_back(std::move(it->second.owned));
-            m_activeMenus.erase(it);
-        }
-    });
+        RetireMenuIfGeneration(slot, gen);
+    };
+    root->SetEndHandler(endHandler);
 
     ActiveSlotMenu active;
     active.generation = gen;
     active.owned = std::move(builder.owned);
     m_activeMenus[slot] = std::move(active);
 
-    auto openNow = [this, slot, gen, root](CCSPlayerController* p) {
-        if (!p || p->IsBot() || !p->IsConnected())
-            return;
-
+    auto openNow = [this, slot, gen, root, endHandler](CCSPlayerController* p) {
         auto it = m_activeMenus.find(slot);
         if (it == m_activeMenus.end() || it->second.generation != gen)
             return;
+
+        if (!p || p->IsBot() || !p->IsConnected())
+        {
+            RetireMenuIfGeneration(slot, gen);
+            return;
+        }
 
 #if defined(S2M_ADVERTSYSTEM_HAS_CUSTOMHUD) && S2M_ADVERTSYSTEM_HAS_CUSTOMHUD
         if (auto* hudMenu = dynamic_cast<HudMenu*>(root))
@@ -1400,21 +1426,83 @@ void HudBridge::OpenMenuOrFallback(CCSPlayerController* player, MenuBuilder&& bu
                 m_customhud->OpenMenu(g_pPluginAPI, CPlayerSlot(slot), hudMenu);
                 return;
             }
+
+            if (g_pSource2ModMenus)
+            {
+                std::unordered_map<IBaseMenu*, CenterHtmlMenu*> remap;
+                std::vector<std::unique_ptr<IBaseMenu>> converted;
+                converted.reserve(it->second.owned.size());
+
+                for (const auto& srcPtr : it->second.owned)
+                {
+                    auto dst = MakeCenterHtmlMenu(
+                        SanitizeCenterHtml(srcPtr->Title()),
+                        srcPtr->GetItemsPerPage(),
+                        srcPtr->GetPostSelectAction(),
+                        srcPtr->GetExitButton(),
+                        srcPtr->GetTimeout());
+                    dst->Options() = srcPtr->Options();
+                    for (auto& opt : dst->Options())
+                        opt.Text = SanitizeCenterHtml(opt.Text);
+                    remap[srcPtr.get()] = dst.get();
+                    converted.push_back(std::move(dst));
+                }
+
+                for (auto& dstPtr : converted)
+                {
+                    for (auto& opt : dstPtr->Options())
+                    {
+                        if (opt.Submenu)
+                        {
+                            if (auto mapIt = remap.find(opt.Submenu); mapIt != remap.end())
+                                opt.Submenu = mapIt->second;
+                            else
+                                opt.Submenu = nullptr;
+                        }
+                    }
+                }
+
+                CenterHtmlMenu* convertedRoot = nullptr;
+                if (auto rootIt = remap.find(root); rootIt != remap.end())
+                    convertedRoot = rootIt->second;
+
+                if (convertedRoot)
+                {
+                    convertedRoot->SetEndHandler(endHandler);
+                    m_retiredMenus.push_back(std::move(it->second.owned));
+                    it->second.owned = std::move(converted);
+                    g_pSource2ModMenus->OpenCenterHtmlMenu(p, convertedRoot);
+                    return;
+                }
+            }
+
+            RetireMenuIfGeneration(slot, gen);
+            return;
         }
 #endif
         if (auto* centerMenu = dynamic_cast<CenterHtmlMenu*>(root))
         {
             if (g_pSource2ModMenus)
+            {
                 g_pSource2ModMenus->OpenCenterHtmlMenu(p, centerMenu);
+                return;
+            }
         }
+
+        RetireMenuIfGeneration(slot, gen);
     };
 
     if (g_pSource2ModScheduler)
     {
         CHandle<CCSPlayerController> hPlayer = player->GetHandle();
-        g_pSource2ModScheduler->NextFrame([openNow, hPlayer]() {
-            if (CCSPlayerController* p = hPlayer.Get())
-                openNow(p);
+        g_pSource2ModScheduler->NextFrame([this, slot, gen, openNow, hPlayer]() {
+            CCSPlayerController* p = hPlayer.Get();
+            if (!p)
+            {
+                RetireMenuIfGeneration(slot, gen);
+                return;
+            }
+            openNow(p);
         });
     }
     else
