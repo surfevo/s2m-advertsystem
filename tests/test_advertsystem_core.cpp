@@ -2,7 +2,9 @@
 #include "core/mini_json.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 using namespace s2m_advertsystem;
@@ -58,6 +60,40 @@ void TestMiniJsonAndEnums()
     CHECK(err.empty());
     CHECK(richBack.Get("a_steam").AsUInt64() == 76561198012345678ULL);
     CHECK(richBack.Get("z_key").AsString() == rich.Get("z_key").AsString());
+
+    // Integral constructor coverage across distinct C++ integer types
+    JsonValue vU32(uint32_t{42U});
+    JsonValue vLong(long{-12345L});
+    JsonValue vULong(static_cast<unsigned long>(67890UL));
+    JsonValue vLL(static_cast<long long>(-9876543210LL));
+    JsonValue vULL(static_cast<unsigned long long>(9876543210ULL));
+    JsonValue vBool(true);
+    CHECK(vU32.IsInteger() && vU32.AsUInt64() == 42ULL);
+    CHECK(vLong.IsInteger() && vLong.AsInt64() == -12345LL);
+    CHECK(vULong.IsInteger() && vULong.AsUInt64() == 67890ULL);
+    CHECK(vLL.IsInteger() && vLL.AsInt64() == -9876543210LL);
+    CHECK(vULL.IsInteger() && vULL.AsUInt64() == 9876543210ULL);
+    CHECK(vBool.IsBool() && vBool.AsBool() == true);
+
+    // Non-finite and out-of-range double accessors must return defaults safely
+    JsonValue vNan(std::numeric_limits<double>::quiet_NaN());
+    JsonValue vInf(std::numeric_limits<double>::infinity());
+    JsonValue vNegInf(-std::numeric_limits<double>::infinity());
+    JsonValue vHuge(1e30);
+    JsonValue vNegHuge(-1e30);
+    JsonValue vNegDbl(-5.5);
+    JsonValue vPow63(9223372036854775808.0);
+    JsonValue vPow64(18446744073709551616.0);
+    JsonValue vValidDbl(42.5);
+    CHECK(vNan.AsInt(-1) == -1 && vNan.AsInt64(-2) == -2 && vNan.AsUInt64(3) == 3);
+    CHECK(vInf.AsInt(-1) == -1 && vInf.AsInt64(-2) == -2 && vInf.AsUInt64(3) == 3);
+    CHECK(vNegInf.AsInt(-1) == -1 && vNegInf.AsInt64(-2) == -2 && vNegInf.AsUInt64(3) == 3);
+    CHECK(vHuge.AsInt(-1) == -1 && vHuge.AsInt64(-2) == -2 && vHuge.AsUInt64(3) == 3);
+    CHECK(vNegHuge.AsInt(-1) == -1 && vNegHuge.AsInt64(-2) == -2 && vNegHuge.AsUInt64(3) == 3);
+    CHECK(vNegDbl.AsInt() == -5 && vNegDbl.AsInt64() == -5 && vNegDbl.AsUInt64(77) == 77);
+    CHECK(vPow63.AsInt64(-9) == -9 && vPow63.AsUInt64() == 9223372036854775808ULL);
+    CHECK(vPow64.AsUInt64(99) == 99);
+    CHECK(vValidDbl.AsInt() == 42 && vValidDbl.AsInt64() == 42 && vValidDbl.AsUInt64() == 42);
 
     // Enum parsing & ToString round-trip (case-insensitive)
     CHECK(ParseVisibility("CombatSafe") == Visibility::CombatSafe);

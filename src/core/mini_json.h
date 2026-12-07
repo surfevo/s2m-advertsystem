@@ -1,11 +1,14 @@
 #pragma once
 
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -40,39 +43,34 @@ public:
     JsonValue() = default;
     JsonValue(std::nullptr_t) {}
     JsonValue(bool b) : m_type(Type::Bool), m_bool(b) {}
-    JsonValue(int i)
+
+    template <typename T>
+        requires(std::is_integral_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool>)
+    JsonValue(T i)
         : m_type(Type::Number),
-          m_numberKind(NumberKind::Int64),
-          m_int(i),
           m_number(static_cast<double>(i))
     {
+        if constexpr (std::is_signed_v<T>)
+        {
+            m_numberKind = NumberKind::Int64;
+            m_int = static_cast<int64_t>(i);
+        }
+        else
+        {
+            m_numberKind = NumberKind::UInt64;
+            m_uint = static_cast<uint64_t>(i);
+        }
     }
-    JsonValue(int64_t i)
-        : m_type(Type::Number),
-          m_numberKind(NumberKind::Int64),
-          m_int(i),
-          m_number(static_cast<double>(i))
-    {
-    }
-    JsonValue(uint64_t i)
-        : m_type(Type::Number),
-          m_numberKind(NumberKind::UInt64),
-          m_int(static_cast<int64_t>(i)),
-          m_uint(i),
-          m_number(static_cast<double>(i))
-    {
-    }
+
     JsonValue(double d)
         : m_type(Type::Number),
           m_numberKind(NumberKind::Double),
-          m_int(static_cast<int64_t>(d)),
           m_number(d)
     {
     }
     JsonValue(float f)
         : m_type(Type::Number),
           m_numberKind(NumberKind::Double),
-          m_int(static_cast<int64_t>(f)),
           m_number(static_cast<double>(f))
     {
     }
@@ -115,6 +113,12 @@ public:
             return static_cast<int>(m_int);
         if (m_numberKind == NumberKind::UInt64)
             return static_cast<int>(m_uint);
+        if (!std::isfinite(m_number) ||
+            m_number < static_cast<double>(std::numeric_limits<int>::min()) ||
+            m_number > static_cast<double>(std::numeric_limits<int>::max()))
+        {
+            return def;
+        }
         return static_cast<int>(m_number);
     }
 
@@ -126,6 +130,10 @@ public:
             return m_int;
         if (m_numberKind == NumberKind::UInt64)
             return static_cast<int64_t>(m_uint);
+        constexpr double kMinInt64AsDouble = -9223372036854775808.0; // -2^63 (exact)
+        constexpr double kMaxInt64Bound = 9223372036854775808.0;     // +2^63 (exact, exclusive)
+        if (!std::isfinite(m_number) || m_number < kMinInt64AsDouble || m_number >= kMaxInt64Bound)
+            return def;
         return static_cast<int64_t>(m_number);
     }
 
@@ -137,8 +145,12 @@ public:
                 return m_uint;
             if (m_numberKind == NumberKind::Int64 && m_int >= 0)
                 return static_cast<uint64_t>(m_int);
-            if (m_numberKind == NumberKind::Double && m_number >= 0.0)
-                return static_cast<uint64_t>(m_number);
+            if (m_numberKind == NumberKind::Double)
+            {
+                constexpr double kMaxUInt64Bound = 18446744073709551616.0; // 2^64 (exact, exclusive)
+                if (std::isfinite(m_number) && m_number >= 0.0 && m_number < kMaxUInt64Bound)
+                    return static_cast<uint64_t>(m_number);
+            }
             return def;
         }
         if (IsString() && !m_string.empty())
