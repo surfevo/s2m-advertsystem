@@ -2,6 +2,8 @@
 #include "core/config_models.h"
 #include "core/json_codec.h"
 #include "core/mini_json.h"
+#include "core/player_state.h"
+#include "core/text_formatter.h"
 
 #include <cmath>
 #include <cstdint>
@@ -310,6 +312,207 @@ void TestPushPayloadMalformedAndBase64()
     CHECK(!JsonCodec::DecodePushPayload(R"({"title":"missing action"})", payload, err) && !err.empty());
 }
 
+void TestDeferredQueueTtlAndCoalesce()
+{
+    // 1. SlotStateTable O(1) bounds, lookup, and 15-item Inbox ring buffer
+    SlotStateTable table;
+    CHECK(table.Get(-1) == nullptr);
+    CHECK(table.Get(64) == nullptr);
+    PlayerSlotState* slot = table.Get(5);
+    CHECK(slot != nullptr && slot->slot == 5 && !slot->active);
+
+    slot->active = true;
+    slot->steam_id64 = 76561198012345678ULL;
+    slot->user_id = 17;
+    slot->name = "Player5";
+    CHECK(table.ActiveCount() == 1);
+    CHECK(table.FindBySteamId(76561198012345678ULL) == slot);
+    CHECK(table.FindByUserId(17) == slot);
+
+    for (int i = 0; i < 18; ++i)
+    {
+        InboxRecord rec;
+        rec.timestamp_epoch = 1000 + i;
+        rec.id = "msg_" + std::to_string(i);
+        rec.title = "Title " + std::to_string(i);
+        rec.text = "Body " + std::to_string(i);
+        slot->PushInbox(rec);
+    }
+    CHECK(slot->inbox.size() == PlayerSlotState::kMaxInboxRecords);
+    CHECK(slot->inbox.front().id == "msg_3");
+    CHECK(slot->inbox.back().id == "msg_17");
+
+    // 2. [RF-1] Queuing 8 items with max_queue = 6 bounds queue size to 6
+    const int64_t nowMs = 10000;
+    for (int i = 0; i < 8; ++i)
+    {
+        DeferredDelivery item;
+        item.entry_id = "ad_" + std::to_string(i);
+        item.visibility = Visibility::DeadOrSpec;
+        item.priority = Priority::Normal;
+        item.title = "T" + std::to_string(i);
+        CHECK(slot->EnqueueDeferred("key_" + std::to_string(i), Visibility::DeadOrSpec, 45, nowMs, 6, item));
+    }
+    CHECK(slot->deferred_queue.size() == 6);
+    CHECK(slot->deferred_queue.front().key == "key_2");
+    CHECK(slot->deferred_queue.back().key == "key_7");
+
+    // 3. [RF-1] Coalescing matching key increments coalesce_count to 2 and refreshes expires_at_ms
+    DeferredDelivery dup;
+    dup.entry_id = "ad_5";
+    dup.priority = Priority::Normal;
+    dup.title = "T5 Updated";
+    CHECK(slot->EnqueueDeferred("key_5", Visibility::DeadOrSpec, 60, nowMs + 5000, 6, dup));
+    CHECK(slot->deferred_queue.size() == 6);
+    bool foundCoalesced = false;
+    for (const auto& d : slot->deferred_queue)
+    {
+        if (d.key == "key_5")
+        {
+            foundCoalesced = true;
+            CHECK(d.coalesce_count == 2);
+            CHECK(d.expires_at_ms == nowMs + 5000 + 60000);
+            CHECK(d.title == "T5 Updated");
+        }
+    }
+    CHECK(foundCoalesced);
+
+    // 4. [RF-1] TTL sweep drops entries with expires_at_ms <= now_ms, pops only visible ones
+    slot->deferred_queue.clear();
+    {
+        DeferredDelivery expired;
+        expired.key = "expired";
+        expired.visibility = Visibility::Always;
+        expired.expires_at_ms = 20000; // <= 20000 => dropped
+        CHECK(slot->EnqueueDeferred(expired, 6));
+
+        DeferredDelivery readyVisible;
+        readyVisible.key = "ready_dead";
+        readyVisible.visibility = Visibility::DeadOrSpec;
+        readyVisible.expires_at_ms = 25000;
+        CHECK(slot->EnqueueDeferred(readyVisible, 6));
+
+        DeferredDelivery blockedVisible;
+        blockedVisible.key = "still_blocked";
+        blockedVisible.visibility = Visibility::FreezeTime;
+        blockedVisible.expires_at_ms = 25000;
+        CHECK(slot->EnqueueDeferred(blockedVisible, 6));
+    }
+    auto popped = slot->PopReadyDeferred(20000, MatchPhase::LiveRound, 4.0f, false);
+    CHECK(popped.size() == 1);
+    CHECK(popped[0].key == "ready_dead");
+    CHECK(slot->deferred_queue.size() == 1);
+    CHECK(slot->deferred_queue[0].key == "still_blocked");
+
+    // 5. Priority protection: Critical is not evicted by Normal; Low refused against all High
+    slot->deferred_queue.clear();
+    for (int i = 0; i < 3; ++i)
+    {
+        DeferredDelivery hi;
+        hi.key = "hi_" + std::to_string(i);
+        hi.priority = (i == 0) ? Priority::Critical : Priority::High;
+        hi.expires_at_ms = 99999;
+        CHECK(slot->EnqueueDeferred(hi, 3));
+    }
+    DeferredDelivery low;
+    low.key = "low_item";
+    low.priority = Priority::Low;
+    low.expires_at_ms = 99999;
+    CHECK(!slot->EnqueueDeferred(low, 3));
+    CHECK(slot->deferred_queue.size() == 3);
+    CHECK(slot->deferred_queue.front().key == "hi_0");
+
+    table.ResetSlot(5);
+    CHECK(!slot->active && slot->deferred_queue.empty() && slot->inbox.empty());
+}
+
+void TestTextFormatterSinglePassAndSanitize()
+{
+    TextFormatter fmt;
+    fmt.RegisterPlaceholder("clan", []() { return "S2M"; });
+    fmt.RegisterPlaceholder(
+        "{INJECT}",
+        [](const ServerTextContext&, const PlayerSlotState*, const PlayerPersistentProfile*, bool isVip) {
+            return isVip ? "VipUser {MAP}" : "Guest {MAP}";
+        });
+    CHECK(fmt.HasPlaceholder("CLAN"));
+    CHECK(fmt.HasPlaceholder("INJECT"));
+
+    ServerTextContext srv;
+    srv.map_name = "de_mirage";
+    srv.server_name = "Turkiye Arena";
+    srv.discord = "discord.gg/s2m";
+    srv.players = 14;
+    srv.max_players = 24;
+    srv.score_t = 7;
+    srv.score_ct = 5;
+    srv.countdowns["EVENT"] = "02:30";
+
+    PlayerSlotState slot;
+    slot.slot = 2;
+    slot.steam_id64 = 76561198000000001ULL;
+    slot.name = "Bob {MAP} [red]\n<img/>";
+    slot.team = 3;
+    slot.ping = 28;
+    slot.language = "tr";
+
+    PlayerPersistentProfile profile;
+    profile.language_override = "en";
+    profile.total_playtime_minutes = 90;
+
+    // [RF-5] SanitizePlayerText strips control chars, newlines, and brackets/braces/angle brackets
+    const std::string sanitized = TextFormatter::SanitizePlayerText(slot.name);
+    CHECK(sanitized.find('\n') == std::string::npos);
+    CHECK(sanitized.find('[') == std::string::npos);
+    CHECK(sanitized.find(']') == std::string::npos);
+    CHECK(sanitized.find('<') == std::string::npos);
+    CHECK(sanitized.find('>') == std::string::npos);
+    CHECK(sanitized.find('{') == std::string::npos);
+    CHECK(sanitized.find('}') == std::string::npos);
+    CHECK(sanitized.find("Bob") != std::string::npos);
+
+    // [RF-5] Single-pass Expand: {NAME} never expands {MAP}, external callback output never re-scanned,
+    // {MAP} outside expands to "de_mirage", {COUNTDOWN:event} expands to "02:30"
+    const std::string expanded = fmt.Expand(
+        "{NAME} | {MAP} | {COUNTDOWN:event} | {CLAN} | {INJECT} | {LANG} | {GOLD}Bonus",
+        srv,
+        &slot,
+        &profile,
+        true);
+
+    const size_t firstSep = expanded.find(" | ");
+    CHECK(firstSep != std::string::npos);
+    const std::string expandedNamePart = expanded.substr(0, firstSep);
+    CHECK(expandedNamePart.find("de_mirage") == std::string::npos);
+    CHECK(expanded.find(" | de_mirage | 02:30 | S2M | VipUser {MAP} | en | {GOLD}Bonus") != std::string::npos);
+
+    // Unregistering removes external placeholder
+    fmt.UnregisterPlaceholder("CLAN");
+    CHECK(!fmt.HasPlaceholder("CLAN"));
+    CHECK(fmt.Expand("{CLAN}", srv) == "{CLAN}");
+
+    // [RF-5] FormatChat converts legacy {GOLD} -> [gold] and prepends prefix when enabled
+    const std::string chatWithPrefix = TextFormatter::FormatChat("{GOLD}Alert: {RED}Danger{DEFAULT}", true, "[gold][Duyuru][default]");
+    CHECK(chatWithPrefix == "[gold][Duyuru][default] [gold]Alert: [red]Danger[default]");
+    const std::string chatNoPrefix = TextFormatter::FormatChat("{GOLD}Alert", false, "[gold][Duyuru][default]");
+    CHECK(chatNoPrefix == "[gold]Alert");
+
+    // [RF-5] FormatPanorama strips [red]/<tags>, replaces \n and \\n with " · ", preserves literal [Duyuru], truncates safely
+    const std::string panoRaw = "[gold][Duyuru][default] Bob [red]\n<img src='x'/><b>Live</b>\\nEnd";
+    const std::string panoClean = TextFormatter::FormatPanorama(panoRaw);
+    CHECK(panoClean.find("[red]") == std::string::npos);
+    CHECK(panoClean.find("[gold]") == std::string::npos);
+    CHECK(panoClean.find("<img") == std::string::npos);
+    CHECK(panoClean.find("<b>") == std::string::npos);
+    CHECK(panoClean.find('\n') == std::string::npos);
+    CHECK(panoClean.find("\\n") == std::string::npos);
+    CHECK(panoClean == "[Duyuru] Bob \xC2\xB7 Live \xC2\xB7 End");
+
+    const std::string panoTrunc = TextFormatter::FormatPanorama("123456789012345", 10);
+    CHECK(panoTrunc.size() <= 10);
+    CHECK(panoTrunc == "1234567...");
+}
+
 } // namespace
 
 int main()
@@ -331,6 +534,8 @@ int main()
     run("MiniJsonAndEnums", TestMiniJsonAndEnums);
     run("ConfigCodecRoundTrip", TestConfigCodecRoundTrip);
     run("PushPayloadMalformedAndBase64", TestPushPayloadMalformedAndBase64);
+    run("DeferredQueueTtlAndCoalesce", TestDeferredQueueTtlAndCoalesce);
+    run("TextFormatterSinglePassAndSanitize", TestTextFormatterSinglePassAndSanitize);
 
     std::printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     if (g_failed == 0)
