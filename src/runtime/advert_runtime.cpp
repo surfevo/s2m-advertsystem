@@ -384,7 +384,7 @@ void AdvertRuntime::OnMapEnd()
 void AdvertRuntime::OnClientPutInServer(int slot, bool lateSync)
 {
     if (slot < 0 || slot >= SlotStateTable::kMaxSlots) return;
-    CCSPlayerController* ctrl = CCSPlayerController::FromSlot(slot);
+    CCSPlayerController* ctrl = CBasePlayerController::FromSlot(slot);
     if (!ctrl || !ctrl->IsConnected()) return;
     if (m_config.general.skip_bots && ctrl->IsBot()) return;
 
@@ -1511,13 +1511,13 @@ ServerTextContext AdvertRuntime::BuildServerContext() const
     }
     if (ctx.nextmap.empty()) ctx.nextmap = "-";
 
-    CGlobalVars* gv = GetGlobalVars();
+    CGlobalVars* gv = (g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr);
     ctx.max_players = (gv && gv->maxClients > 0) ? gv->maxClients : 64;
 
     int humans = 0, bots = 0, t = 0, ct = 0, spec = 0;
     for (int slot = 0; slot < ctx.max_players && slot < SlotStateTable::kMaxSlots; ++slot)
     {
-        CCSPlayerController* ctrl = CCSPlayerController::FromSlot(slot);
+        CCSPlayerController* ctrl = CBasePlayerController::FromSlot(slot);
         if (!ctrl || !ctrl->IsConnected()) continue;
         if (ctrl->IsBot()) { ++bots; continue; }
         ++humans;
@@ -1891,11 +1891,11 @@ void AdvertRuntime::ProcessPollTick()
 
 void AdvertRuntime::SyncAllSlotsFromEngine()
 {
-    CGlobalVars* gv = GetGlobalVars();
+    CGlobalVars* gv = (g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr);
     const int maxClients = (gv && gv->maxClients > 0) ? std::min(gv->maxClients, SlotStateTable::kMaxSlots) : SlotStateTable::kMaxSlots;
     for (int slot = 0; slot < maxClients; ++slot)
     {
-        CCSPlayerController* ctrl = CCSPlayerController::FromSlot(slot);
+        CCSPlayerController* ctrl = CBasePlayerController::FromSlot(slot);
         if (!ctrl || !ctrl->IsConnected() || (m_config.general.skip_bots && ctrl->IsBot()))
         {
             if (auto* st = m_slots.GetActive(slot))
@@ -1913,7 +1913,7 @@ void AdvertRuntime::SyncSlotFromController(int slot)
 {
     auto* st = m_slots.GetActive(slot);
     if (!st) return;
-    CCSPlayerController* ctrl = CCSPlayerController::FromSlot(slot);
+    CCSPlayerController* ctrl = CBasePlayerController::FromSlot(slot);
     if (!ctrl || !ctrl->IsConnected()) return;
     if (st->steam_id64 == 0) st->steam_id64 = ResolveSteamId(slot, ctrl);
     if (const char* nm = ctrl->GetPlayerName(); nm && nm[0] != '\0') st->name = nm;
@@ -2401,7 +2401,7 @@ CCSPlayerController* AdvertRuntime::ResolveEventPlayer(IGameEvent* event, const 
     if (!event || !key) return nullptr;
     const int uid = event->GetInt(key, -1);
     if (uid < 0) return nullptr;
-    return CCSPlayerController::FromUserId(uid);
+    return CBasePlayerController::FromUserId(uid);
 }
 
 uint64_t AdvertRuntime::ResolveSteamId(int slot, CCSPlayerController* ctrl)

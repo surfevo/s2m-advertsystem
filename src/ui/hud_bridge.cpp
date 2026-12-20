@@ -213,7 +213,7 @@ CCSPlayerController* ResolveHumanController(int slot)
 {
     if (slot < 0 || slot >= SlotArbitrator::kMaxSlots)
         return nullptr;
-    CCSPlayerController* p = CCSPlayerController::FromSlot(slot);
+    CCSPlayerController* p = CBasePlayerController::FromSlot(slot);
     if (!p || p->IsBot() || !p->IsConnected())
         return nullptr;
     return p;
@@ -335,7 +335,7 @@ void HudBridge::Unload()
 
         for (int slot : activeSlots)
         {
-            if (CCSPlayerController* p = CCSPlayerController::FromSlot(slot))
+            if (CCSPlayerController* p = CBasePlayerController::FromSlot(slot))
                 g_pSource2ModMenus->CloseActiveMenu(p);
         }
     }
@@ -464,7 +464,7 @@ uint64_t HudBridge::ResolveSteamId(int slot) const
     if (slot < 0 || slot >= SlotArbitrator::kMaxSlots)
         return 0;
 
-    if (CCSPlayerController* p = CCSPlayerController::FromSlot(slot))
+    if (CCSPlayerController* p = CBasePlayerController::FromSlot(slot))
     {
         if (const uint64_t sid = p->GetSteamID(); sid != 0)
             return sid;
